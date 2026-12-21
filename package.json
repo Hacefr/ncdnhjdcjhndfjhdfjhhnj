@@ -1,10 +1,15 @@
 {
   "name": "fsi-monorepo",
   "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "bash -c 'trap \"kill 0\" EXIT; npm --prefix server run dev & npm --prefix client run dev; wait'",
     "dev:client": "npm --prefix client run dev",
     "dev:server": "npm --prefix server run dev",
-    "build": "npm --prefix client run build && npm --prefix server run build"
+    "build": "npm --prefix client run build && npm --prefix server run build",
+    "heroku-postbuild": "npm --prefix client install --include=dev && npm --prefix server install --include=dev && npm run build",
+    "start": "node server/dist/index.js"
   }
 }
