@@ -14,6 +14,9 @@ export interface CommunityTrackRecord {
   chartHash: string;
   youtubeUrl: string;
   isOriginalSong: boolean;
+  ownerId?: string;
+  ownerName?: string;
+  version: number;
   verified: boolean;
   featured: boolean;
   downloads: number;
@@ -122,14 +125,26 @@ export function recordTrackDownload(id: string): void {
 }
 
 export function publishTrack(record: CommunityTrackRecord): void {
-  // If a track with the same chartHash exists, update it; otherwise add fresh
-  const existingIdx = catalog.findIndex((t) => t.chartHash === record.chartHash);
+  // Match by Title + Charter OR matching chartHash to support v2/v3 updates
+  const existingIdx = catalog.findIndex(
+    (t) => t.id === record.id || (t.title.toLowerCase() === record.title.toLowerCase() && t.charter.toLowerCase() === record.charter.toLowerCase())
+  );
+
   if (existingIdx !== -1) {
     const prev = catalog[existingIdx];
+    // Block unauthorized overwrite if owned by someone else
+    if (prev.ownerId && record.ownerId && prev.ownerId !== record.ownerId) {
+      throw new Error("This track is owned by another creator");
+    }
+
+    const nextVer = (prev.version || 1) + 1;
     catalog[existingIdx] = {
       ...record,
       id: prev.id,
-      verified: prev.verified, // preserve previous verification status
+      version: nextVer,
+      ownerId: prev.ownerId || record.ownerId,
+      ownerName: prev.ownerName || record.ownerName,
+      verified: prev.verified,
       featured: prev.featured,
       downloads: prev.downloads,
       plays: prev.plays,
@@ -137,7 +152,10 @@ export function publishTrack(record: CommunityTrackRecord): void {
       updatedAt: Date.now()
     };
   } else {
-    catalog.unshift(record);
+    catalog.unshift({
+      ...record,
+      version: 1
+    });
   }
   saveCatalog();
 }

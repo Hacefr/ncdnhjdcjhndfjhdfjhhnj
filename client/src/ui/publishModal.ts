@@ -1,3 +1,4 @@
+import { getSavedToken, getSavedUser } from '../storage/auth';
 import { buildPackageBlob } from '../storage/packageIO';
 import { validateYouTubeUrl } from '../storage/youtube';
 import type { StoredSong } from '../types/fsi';
@@ -140,7 +141,10 @@ export function openPublishModal(song: StoredSong): void {
         // 2. Publish metadata
         const pubRes = await fetch(`/api/community/publish`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: getSavedToken() ? `Bearer ${getSavedToken()}` : ''
+          },
           body: JSON.stringify({
             id: song.id,
             title: song.manifest.title,

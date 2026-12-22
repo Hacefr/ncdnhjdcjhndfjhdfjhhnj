@@ -1,3 +1,5 @@
+import { getUserFromToken, loginUser, logoutToken, registerUser } from './auth.js';
+import { clearBoardForHash, getTopEntries, recordScore } from './leaderboards.js';
 import {
   deleteCommunityTrack,
   getCommunityTrack,
@@ -48,6 +50,77 @@ app.use(express.json({ limit: '20mb' }));
 
 
 // --- COMMUNITY HUB ENDPOINTS (100% Free Storage & Catalog) ---
+
+// --- AUTHENTICATION (Zero Bloat: Username + Password Only) ---
+app.post('/api/auth/register', async (req, res) => {
+  try {
+    const { username, password } = req.body;
+    const result = await registerUser(username, password);
+    res.json({ ok: true, ...result });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message || 'Registration failed' });
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const { username, password } = req.body;
+    const result = await loginUser(username, password);
+    res.json({ ok: true, ...result });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message || 'Login failed' });
+  }
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
+  const user = getUserFromToken(token);
+  if (!user) return res.status(401).json({ error: 'Not logged in' });
+  res.json({ ok: true, user });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
+  logoutToken(token);
+  res.json({ ok: true });
+});
+
+// --- VERIFIED GLOBAL LEADERBOARDS ---
+app.get('/api/leaderboards/:chartHash', (req, res) => {
+  const entries = getTopEntries(req.params.chartHash);
+  res.json({ ok: true, entries });
+});
+
+app.post('/api/leaderboards/:chartHash', (req, res) => {
+  const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
+  const user = getUserFromToken(token);
+  if (!user) {
+    return res.status(401).json({ error: 'Must be logged in to submit scores to Global Leaderboard' });
+  }
+
+  // Only allowed on Verified Community Tracks!
+  const tracks = listCommunityTracks({ verifiedOnly: true });
+  const isVerifiedTrack = tracks.some((t) => t.chartHash === req.params.chartHash);
+  if (!isVerifiedTrack) {
+    return res.status(403).json({ error: 'Global Leaderboards are only enabled for Verified tracks' });
+  }
+
+  const { score, accuracy, grade, comboBadge, maxCombo } = req.body;
+  if (typeof score !== 'number' || typeof accuracy !== 'number') {
+    return res.status(400).json({ error: 'Invalid score payload' });
+  }
+
+  const result = recordScore(req.params.chartHash, user, {
+    score,
+    accuracy,
+    grade: String(grade || 'A'),
+    comboBadge: String(comboBadge || 'NONE'),
+    maxCombo: Number(maxCombo || 0)
+  });
+
+  res.json({ ok: true, ...result });
+});
+
 const ADMIN_PASS = 'Readofredo2951';
 
 app.get('/api/community/tracks', (req, res) => {

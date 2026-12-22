@@ -1,3 +1,4 @@
+import { submitGlobalScore } from '../storage/auth';
 import { RhythmEngine, type PlayResults } from '../engine/rhythmEngine';
 import { getSong, saveScore } from '../storage/db';
 import { loadModifiers } from '../storage/settings';
@@ -23,6 +24,7 @@ export function renderPlayScreen(
   let allowCustomVisuals = false;
   let paused = false;
   let destroyed = false;
+  let globalRankMsg = "";
 
   const returnTo: AppScreen = cb.returnScreen ?? 'freeplay';
 
@@ -105,6 +107,7 @@ export function renderPlayScreen(
 
         <div class="mono" style="font-size:12px;color:var(--text-dim)">
           AVG OFFSET: ${res.avgOffsetMs >= 0 ? '+' : ''}${res.avgOffsetMs.toFixed(1)}ms
+          <div id="play-global-rank" style="color:#ffea00;margin-top:3px">${escapeHtml(globalRankMsg)}</div>
           ${modifiers.autoplay ? ' | AUTOPLAY (SCORE NOT SAVED)' : ''}
         </div>
 
@@ -115,7 +118,7 @@ export function renderPlayScreen(
               ? `<a href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer" style="flex:1"><button type="button" style="width:100%">Original Song (YouTube)</button></a>`
               : ''
           }
-          <button id="btn-done">${returnTo === 'editor' ? 'Back To Editor' : 'Song Library'}</button>
+          <button id="btn-done">${returnTo === 'editor' ? 'Back To Editor' : returnTo === 'community' ? 'Back To Community Hub' : 'Song Library'}</button>
         </div>
       </div>
     `;
@@ -165,6 +168,27 @@ export function renderPlayScreen(
               comboBadge: res.comboBadge,
               playCount: 1,
               updatedAt: Date.now()
+            });
+          }
+          if (currentSong && !modifiers.autoplay) {
+            submitGlobalScore(currentSong.manifest.chartHash, {
+              score: res.score,
+              accuracy: res.accuracy,
+              grade: res.grade,
+              comboBadge: res.comboBadge,
+              maxCombo: res.maxCombo
+            }).then((sub) => {
+              const el = container.querySelector<HTMLElement>("#play-global-rank");
+              if (sub.rank) {
+                globalRankMsg = `GLOBAL LEADERBOARD: #${sub.rank} ${sub.isNewBest ? "(NEW BEST!)" : ""}`;
+                if (el) el.textContent = globalRankMsg;
+              } else if (sub.error === "Not logged in") {
+                globalRankMsg = "SIGN IN VIA COMMUNITY HUB TO POST SCORES TO GLOBAL LEADERBOARD";
+                if (el) {
+                  el.style.color = "#aaaaaa";
+                  el.textContent = globalRankMsg;
+                }
+              }
             });
           }
           showResultsModal(res);

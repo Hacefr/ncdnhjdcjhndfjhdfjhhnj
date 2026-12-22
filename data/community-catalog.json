@@ -1,5 +1,37 @@
 [
   {
+    "id": "mxzcb39o-s94tg5f",
+    "title": "Untitled Track",
+    "artist": "",
+    "charter": "",
+    "difficulty": "STANDARD",
+    "bpm": 120,
+    "noteCount": 4,
+    "durationMs": 60000,
+    "chartHash": "1c9845c0b9eadc63e7eb792430b364aaa693d4479defcc8bd663bd6437bd8d4e",
+    "youtubeUrl": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "isOriginalSong": false,
+    "fileSizeBytes": 1278,
+    "storagePath": "/data/community-packages/mxzcb39o-s94tg5f.fsip",
+    "customVisuals": {
+      "hasPortrait": false,
+      "hasCardIcon": false,
+      "hasNoteSkin": false,
+      "hasTrackBar": false,
+      "hasCharacter": false,
+      "hasFlashes": false,
+      "hasParticles": false,
+      "hasCustomParticleImage": false
+    },
+    "verified": true,
+    "featured": false,
+    "downloads": 8,
+    "plays": 0,
+    "createdAt": 1797982444805,
+    "updatedAt": 1797982473135,
+    "version": 1
+  },
+  {
     "id": "mxzbc4la-0roneth",
     "title": "Public server track test",
     "artist": "",
@@ -25,7 +57,7 @@
     },
     "verified": false,
     "featured": false,
-    "downloads": 1,
+    "downloads": 4,
     "plays": 0,
     "createdAt": 1797980850576,
     "updatedAt": 1797980850576

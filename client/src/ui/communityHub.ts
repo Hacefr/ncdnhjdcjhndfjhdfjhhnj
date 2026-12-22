@@ -1,3 +1,5 @@
+import { getSavedUser, type AuthUser } from '../storage/auth';
+import { openAuthModal } from './authModal';
 import { MediaClock } from '../audio/mediaClock';
 import { getSong, saveSong } from '../storage/db';
 import { parsePackageFile } from '../storage/packageIO';
@@ -5,7 +7,19 @@ import type { AppScreen, StoredSong, UserSettings } from '../types/fsi';
 import { escapeHtml, formatDuration } from './utils';
 import { resolveSongVisualConsent } from './visualConsentModal';
 
+export interface LeaderboardEntry {
+  userId: string;
+  username: string;
+  score: number;
+  accuracy: number;
+  grade: string;
+  comboBadge: string;
+  maxCombo: number;
+}
+
 export interface CommunityTrackSummary {
+  version?: number;
+  ownerName?: string;
   id: string;
   title: string;
   artist: string;
@@ -37,7 +51,7 @@ export interface CommunityTrackSummary {
 
 export interface CommunityHubCallbacks {
   settings: UserSettings;
-  onNavigate: (screen: AppScreen, songId?: string) => void;
+  onNavigate: (screen: AppScreen, songId?: string, returnScreen?: AppScreen) => void;
 }
 
 const ADMIN_PASS = 'Readofredo2951';
@@ -57,6 +71,10 @@ export function renderCommunityHubScreen(
   let errorMessage = '';
 
   let isAdmin = false;
+  let currentUser: AuthUser | null = getSavedUser();
+  let currentLeaderboard: LeaderboardEntry[] = [];
+  let loadingBoard = false;
+  const unverifiedVisualApproved = new Set<string>();
   const previewClock = new MediaClock();
   let previewTimer: number | null = null;
   let currentPreviewTrackId: string | null = null;
@@ -171,6 +189,11 @@ export function renderCommunityHubScreen(
 
     previewClock.pause();
     currentPreviewTrackId = track.id;
+    if (track.verified) {
+      void fetchLeaderboard(track.chartHash);
+    } else {
+      currentLeaderboard = [];
+    }
 
     // Fetch and preview audio
     previewTimer = window.setTimeout(async () => {
@@ -192,6 +215,69 @@ export function renderCommunityHubScreen(
         // ignore preview errors
       }
     }, 450);
+  }
+
+  
+  async function fetchLeaderboard(chartHash: string) {
+    loadingBoard = true;
+    try {
+      const res = await fetch(`/api/leaderboards/${encodeURIComponent(chartHash)}`);
+      const data = await res.json();
+      currentLeaderboard = data.entries || [];
+    } catch {
+      currentLeaderboard = [];
+    } finally {
+      loadingBoard = false;
+      render();
+    }
+  }
+
+  
+  function handleSelectTrack(idx: number) {
+    selectedIndex = idx;
+    const t = tracks[idx];
+    if (!t) {
+      render();
+      return;
+    }
+
+    const hasCustomArt = Boolean(t.portraitDataUrl || t.cardIconDataUrl || t.customVisuals?.hasPortrait || t.customVisuals?.hasCardIcon);
+
+    // If unverified, not streamer safe, has art, and user has not approved it yet
+    if (!t.verified && hasCustomArt && !cb.settings.safeStreamerMode && !unverifiedVisualApproved.has(t.id)) {
+      const overlay = document.createElement("div");
+      overlay.className = "play-overlay";
+      overlay.innerHTML = `
+        <div class="play-modal" style="width:460px">
+          <h2 style="color:#ff3b56">Unverified Visuals Warning</h2>
+          <p style="font-size:12px;color:var(--text-dim);line-height:1.5">
+            <strong>${escapeHtml(t.title)}</strong> is an unverified community track and contains user-uploaded imagery (thumbnails / portraits).
+          </p>
+          <div class="mono" style="font-size:11px;color:var(--text-dim)">
+            VERIFIED TRACKS ARE ALWAYS PRE-SCREENED. UNVERIFIED TRACKS MAY CONTAIN UNFILTERED IMAGES.
+          </div>
+          <div class="modal-actions" style="margin-top:8px">
+            <button class="primary" id="btn-warn-allow">View Custom Visuals</button>
+            <button id="btn-warn-hide">Keep Safe Defaults</button>
+          </div>
+        </div>
+      `;
+
+      overlay.querySelector("#btn-warn-allow")?.addEventListener("click", () => {
+        unverifiedVisualApproved.add(t.id);
+        overlay.remove();
+        render();
+      });
+
+      overlay.querySelector("#btn-warn-hide")?.addEventListener("click", () => {
+        overlay.remove();
+        render();
+      });
+
+      document.body.appendChild(overlay);
+    }
+
+    render();
   }
 
   function render() {
@@ -219,7 +305,8 @@ export function renderCommunityHubScreen(
           const verifiedBadge = t.verified ? '<span class="badge-verified">VERIFIED</span>' : '';
           const featuredBadge = t.featured ? '<span class="badge-featured">FEATURED</span>' : '';
           const origBadge = t.isOriginalSong ? '<span class="badge-original">ORIGINAL</span>' : '';
-          const cardIconHtml = t.cardIconDataUrl
+          const allowCardArt = t.verified || unverifiedVisualApproved.has(t.id);
+          const cardIconHtml = allowCardArt && t.cardIconDataUrl
             ? `<img src="${t.cardIconDataUrl}" alt="" />`
             : `<span>${escapeHtml(t.difficulty.slice(0, 3).toUpperCase())}</span>`;
 
@@ -242,10 +329,33 @@ export function renderCommunityHubScreen(
     }
 
     let showcaseHtml = '';
+
+    let leaderboardHtml = "";
+    if (selected && selected.verified) {
+      if (loadingBoard) {
+        leaderboardHtml = `<div class="mono" style="font-size:11px;color:var(--text-dim);margin-top:10px">LOADING GLOBAL TOP 10...</div>`;
+      } else if (currentLeaderboard.length === 0) {
+        leaderboardHtml = `<div class="mono" style="font-size:11px;color:var(--text-dim);margin-top:10px">NO LEADERBOARD SCORES YET. BE THE FIRST!</div>`;
+      } else {
+        const rows = currentLeaderboard.map((e, idx) => `
+          <div style="display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid #1a1a1a;font-size:11px">
+            <span><strong>#${idx + 1} ${escapeHtml(e.username)}</strong> ${e.comboBadge === "PFC" ? "<span class='badge-pfc'>PFC</span>" : e.comboBadge === "FC" ? "<span class='badge-fc'>FC</span>" : ""}</span>
+            <span class="mono">${e.accuracy.toFixed(2)}% (${e.score.toLocaleString()} pts)</span>
+          </div>
+        `).join("");
+        leaderboardHtml = `
+          <div style="margin-top:12px;border:1px solid #2e2e2e;background:#060606;padding:8px 10px">
+            <div class="mono" style="font-size:11px;color:#ffea00;font-weight:700;margin-bottom:6px">GLOBAL TOP 10 (VERIFIED)</div>
+            ${rows}
+          </div>
+        `;
+      }
+    }
+
     if (selected) {
       const allowPortrait =
         !cb.settings.safeStreamerMode &&
-        (cb.settings.enableCustomPortraits || selected.verified);
+        (selected.verified || unverifiedVisualApproved.has(selected.id) || cb.settings.enableCustomPortraits);
       const portraitHtml =
         allowPortrait && selected.portraitDataUrl
           ? `<img class="showcase-portrait" src="${selected.portraitDataUrl}" alt="" />`
@@ -276,7 +386,7 @@ export function renderCommunityHubScreen(
               ${selected.isOriginalSong ? '<span class="badge-original">ORIGINAL TRACK</span>' : ''}
               <span class="showcase-category mono">${escapeHtml(selected.difficulty.toUpperCase())}</span>
             </div>
-            <div class="showcase-title">${escapeHtml(selected.title)}</div>
+            <div class="showcase-title">${escapeHtml(selected.title)} ${selected.version && selected.version > 1 ? `<span class="tag">v${selected.version}</span>` : ""}</div>
             <div class="showcase-meta">
               <div>ARTIST: ${escapeHtml(selected.artist || 'Unknown')}</div>
               <div>CHARTER: ${escapeHtml(selected.charter || 'Unknown')}</div>
@@ -285,19 +395,21 @@ export function renderCommunityHubScreen(
             </div>
 
             <div class="showcase-tags">
-              ${selected.customVisuals.hasPortrait ? '<span class="tag">PORTRAIT</span>' : ''}
-              ${selected.customVisuals.hasNoteSkin ? '<span class="tag">NOTE SKIN</span>' : ''}
-              ${selected.customVisuals.hasTrackBar ? '<span class="tag">TRACK BAR</span>' : ''}
-              ${selected.customVisuals.hasCharacter ? '<span class="tag">CHARACTER</span>' : ''}
-              ${selected.customVisuals.hasParticles ? '<span class="tag">PARTICLES</span>' : ''}
+              ${selected.customVisuals?.hasPortrait ? '<span class="tag">PORTRAIT</span>' : ''}
+              ${selected.customVisuals?.hasNoteSkin ? '<span class="tag">NOTE SKIN</span>' : ''}
+              ${selected.customVisuals?.hasTrackBar ? '<span class="tag">TRACK BAR</span>' : ''}
+              ${selected.customVisuals?.hasCharacter ? '<span class="tag">CHARACTER</span>' : ''}
+              ${selected.customVisuals?.hasParticles ? '<span class="tag">PARTICLES</span>' : ''}
             </div>
 
             ${adminControlsHtml}
+            ${leaderboardHtml}
           </div>
 
           <div class="showcase-actions">
-            <button class="primary" id="btn-hub-dl" ${isBusy ? 'disabled' : ''}>
-              ${isBusy ? 'Downloading...' : isDownloaded ? 'Re-Download To Library' : 'Download To Library'}
+            <button class="primary" id="btn-hub-play" ${isBusy ? 'disabled' : ''}>Play Now</button>
+            <button id="btn-hub-dl" ${isBusy ? 'disabled' : ''}>
+              ${isBusy ? 'Downloading...' : isDownloaded ? 'Saved In Library' : 'Add To Library'}
             </button>
             ${
               selected.youtubeUrl
@@ -322,6 +434,7 @@ export function renderCommunityHubScreen(
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:8px">
+            <button class="editor-btn-sm" id="btn-hub-auth">${currentUser ? `@${escapeHtml(currentUser.username)}` : "Sign In"}</button>
             <button class="editor-btn-sm" id="btn-hub-admin">${isAdmin ? 'Admin Mode (Active)' : 'Admin'}</button>
           </div>
         </div>
@@ -365,14 +478,31 @@ export function renderCommunityHubScreen(
       });
     });
 
-    container.querySelectorAll<HTMLDivElement>('.song-card').forEach((card) => {
-      card.addEventListener('click', () => {
-        selectedIndex = Number(card.dataset.idx ?? 0);
-        render();
+    container.querySelectorAll<HTMLDivElement>(".song-card").forEach((card) => {
+      card.addEventListener("click", () => {
+        handleSelectTrack(Number(card.dataset.idx ?? 0));
       });
     });
 
     if (selected) {
+      container.querySelector("#btn-hub-play")?.addEventListener("click", async () => {
+        if (!selected) return;
+        previewClock.pause();
+        statusMessage = "LOADING TRACK FOR INSTANT PLAY...";
+        render();
+        try {
+          const res = await fetch(`/api/community/download/${encodeURIComponent(selected.id)}`);
+          if (!res.ok) throw new Error("Download failed");
+          const blob = await res.blob();
+          const song = await parsePackageFile(blob, `${selected.title}.fsip`);
+          await saveSong(song);
+          cb.onNavigate("play", song.id, "community");
+        } catch (err: any) {
+          errorMessage = err.message || "Failed to load track for play";
+          render();
+        }
+      });
+
       container.querySelector('#btn-hub-dl')?.addEventListener('click', () => {
         void downloadTrackToLibrary(selected);
       });
@@ -387,6 +517,12 @@ export function renderCommunityHubScreen(
       });
     }
 
+    container.querySelector("#btn-hub-auth")?.addEventListener("click", () => {
+      openAuthModal((u) => {
+        currentUser = u;
+        render();
+      });
+    });
     container.querySelector('#btn-hub-admin')?.addEventListener('click', () => {
       if (isAdmin) {
         isAdmin = false;

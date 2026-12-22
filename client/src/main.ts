@@ -160,7 +160,7 @@ async function navigate(screen: AppScreen, opts: NavOptions = {}): Promise<void>
   } else if ((screen as string) === 'community') {
     cleanupScreen = renderCommunityHubScreen(appEl, {
       settings: currentSettings,
-      onNavigate: (next, songId) => void navigate(next, { songId })
+      onNavigate: (next: AppScreen, songId?: string, returnScreen?: AppScreen) => void navigate(next, { songId, returnScreen: returnScreen || "community" })
     });
   } else if (screen === 'multiplayer') {
     cleanupScreen = renderMultiplayerScreen(appEl, {
