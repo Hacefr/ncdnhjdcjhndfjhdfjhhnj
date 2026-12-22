@@ -1,4 +1,4 @@
-import type { Lane, SongAssetBlobs, UserSettings } from '../types/fsi';
+import type { Lane, NoteColorMode, SongAssetBlobs, UserSettings } from '../types/fsi';
 import {
   drawDefaultHold,
   drawDefaultNote,
@@ -29,9 +29,9 @@ export interface VisualRuntimeConfig {
 
 export interface TrackBarRenderState {
   playerAcc: number;
-  opponentAcc?: number; // undefined = singleplayer, number = 1v1 accuracy tug-of-war
+  opponentAcc?: number;
   isMultiplayer: boolean;
-  beatPhase: number; // 0..1 within current beat
+  beatPhase: number;
   playerName: string;
   opponentName?: string;
   score: number;
@@ -74,29 +74,21 @@ function parseSparrowXml(xmlText: string): Record<CharacterPose, SpriteFrame[]> 
       };
       if (frame.w <= 0 || frame.h <= 0) continue;
 
-      if (name.includes('miss')) {
-        anims.miss.push(frame);
-      } else if (name.includes('left')) {
-        anims.left.push(frame);
-      } else if (name.includes('down')) {
-        anims.down.push(frame);
-      } else if (name.includes('up')) {
-        anims.up.push(frame);
-      } else if (name.includes('right')) {
-        anims.right.push(frame);
-      } else if (name.includes('idle') || name.includes('dance')) {
-        anims.idle.push(frame);
-      }
+      if (name.includes('miss')) anims.miss.push(frame);
+      else if (name.includes('left')) anims.left.push(frame);
+      else if (name.includes('down')) anims.down.push(frame);
+      else if (name.includes('up')) anims.up.push(frame);
+      else if (name.includes('right')) anims.right.push(frame);
+      else if (name.includes('idle') || name.includes('dance')) anims.idle.push(frame);
     }
   } catch {
-    // ignore malformed XML
+    // ignore
   }
 
   return anims;
 }
 
 function buildStripCharacter(img: HTMLImageElement): LoadedCharacter {
-  // Simple horizontal strip: 5 frames [IDLE, LEFT, DOWN, UP, RIGHT] or 6 frames [+ MISS]
   const cols = img.width >= img.height * 5.2 ? 6 : img.width >= img.height * 4.2 ? 5 : 1;
   const fw = Math.floor(img.width / cols);
   const fh = img.height;
@@ -140,18 +132,14 @@ export class CustomVisualManager {
           const loaded = await loadImageFromBlob(assets.noteSkinAtlas);
           this.urls.push(loaded.url);
           this.noteSkinImg = loaded.img;
-        } catch {
-          // fallback to default white arrows
-        }
+        } catch {}
       }
       if (assets.receptorSkinAtlas) {
         try {
           const loaded = await loadImageFromBlob(assets.receptorSkinAtlas);
           this.urls.push(loaded.url);
           this.receptorSkinImg = loaded.img;
-        } catch {
-          // fallback to default receptors
-        }
+        } catch {}
       }
     }
 
@@ -160,9 +148,7 @@ export class CustomVisualManager {
         const loaded = await loadImageFromBlob(assets.trackBarIcon);
         this.urls.push(loaded.url);
         this.trackBarIconImg = loaded.img;
-      } catch {
-        // fallback to default placeholder icon
-      }
+      } catch {}
     }
 
     if (cfg.allowYourCharacter && assets.characterSheet) {
@@ -179,9 +165,7 @@ export class CustomVisualManager {
         } else {
           this.playerCharacter = buildStripCharacter(loaded.img);
         }
-      } catch {
-        // ignore broken character sheet
-      }
+      } catch {}
     }
   }
 
@@ -197,10 +181,12 @@ export class CustomVisualManager {
     size: number,
     lane: Lane,
     pressed: boolean,
-    alpha = 1
+    alpha = 1,
+    colorMode: NoteColorMode = 'single_custom',
+    customColor = '#ffea00'
   ): void {
     if (!this.receptorSkinImg) {
-      drawDefaultReceptor(ctx, x, y, size, lane, pressed, alpha);
+      drawDefaultReceptor(ctx, x, y, size, lane, pressed, alpha, colorMode, customColor);
       return;
     }
 
@@ -214,17 +200,7 @@ export class CustomVisualManager {
 
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.drawImage(
-      img,
-      lane * fw,
-      sy,
-      fw,
-      fh,
-      x - drawSize / 2,
-      y - drawSize / 2,
-      drawSize,
-      drawSize
-    );
+    ctx.drawImage(img, lane * fw, sy, fw, fh, x - drawSize / 2, y - drawSize / 2, drawSize, drawSize);
     ctx.restore();
   }
 
@@ -234,10 +210,13 @@ export class CustomVisualManager {
     y: number,
     size: number,
     lane: Lane,
-    alpha = 1
+    alpha = 1,
+    colorMode: NoteColorMode = 'single_custom',
+    customColor = '#ffea00',
+    isMissed = false
   ): void {
     if (!this.noteSkinImg) {
-      drawDefaultNote(ctx, x, y, size, lane, alpha);
+      drawDefaultNote(ctx, x, y, size, lane, alpha, colorMode, customColor, isMissed);
       return;
     }
 
@@ -245,7 +224,7 @@ export class CustomVisualManager {
     const fw = img.width / 4;
     const fh = img.height;
     ctx.save();
-    ctx.globalAlpha = alpha;
+    ctx.globalAlpha = isMissed ? alpha * 0.4 : alpha;
     ctx.drawImage(img, lane * fw, 0, fw, fh, x - size / 2, y - size / 2, size, size);
     ctx.restore();
   }
@@ -256,9 +235,13 @@ export class CustomVisualManager {
     headY: number,
     tailY: number,
     size: number,
-    alpha = 1
+    lane: Lane,
+    alpha = 1,
+    colorMode: NoteColorMode = 'single_custom',
+    customColor = '#ffea00',
+    isMissed = false
   ): void {
-    drawDefaultHold(ctx, x, headY, tailY, size, alpha);
+    drawDefaultHold(ctx, x, headY, tailY, size, lane, alpha, colorMode, customColor, isMissed);
   }
 
   drawCharacter(
@@ -285,7 +268,6 @@ export class CustomVisualManager {
     const drawH = maxH;
     const drawW = drawH * ratio;
 
-    // Subtle beat bop on idle
     const bop = activePose === 'idle' ? Math.max(0, 1 - beatPhase * 3) * 6 : 0;
     const x = w - drawW - 28;
     const y = h - drawH - 20 + bop;
@@ -307,29 +289,23 @@ export class CustomVisualManager {
     const barX = (w - barW) / 2;
     const barY = settings.trackBarPosition === 'top' ? 54 : h - 42;
 
-    // In 1v1: bar balance is driven by accuracy difference (0.5 = tied, >0.5 = player winning)
-    // In Solo: bar reflects player's accuracy %
     let playerFraction = Math.max(0, Math.min(1, state.playerAcc / 100));
     if (state.isMultiplayer && state.opponentAcc !== undefined) {
-      const diff = state.playerAcc - state.opponentAcc; // e.g. +2.5% pushes bar cleanly
+      const diff = state.playerAcc - state.opponentAcc;
       playerFraction = Math.max(0.05, Math.min(0.95, 0.5 + diff * 0.04));
     }
 
-    // FNF convention: opponent fills from left, player fills from right
     const dividerX = barX + barW * (1 - playerFraction);
 
     ctx.save();
     ctx.globalAlpha = Math.max(0.2, Math.min(1, settings.trackBarOpacity));
 
-    // Left (opponent / missing) side
     ctx.fillStyle = settings.trackBarOpponentColor || '#555555';
     ctx.fillRect(barX, barY, dividerX - barX, barH);
 
-    // Right (player) side
     ctx.fillStyle = settings.trackBarPlayerColor || '#ffffff';
     ctx.fillRect(dividerX, barY, barX + barW - dividerX, barH);
 
-    // Flat crisp border (zero glow)
     ctx.strokeStyle = '#000000';
     ctx.lineWidth = 3;
     ctx.strokeRect(barX, barY, barW, barH);
@@ -337,14 +313,12 @@ export class CustomVisualManager {
     ctx.lineWidth = 1;
     ctx.strokeRect(barX - 1, barY - 1, barW + 2, barH + 2);
 
-    // Beat bounce scale for icons
     const bounce = settings.trackBarBeatBounce
       ? 1 + Math.max(0, 1 - state.beatPhase * 4) * 0.14
       : 1;
     const iconSize = 40 * bounce;
     const iconY = barY + barH / 2;
 
-    // Player icon (right side of divider)
     this.drawIcon(
       ctx,
       this.trackBarIconImg,
@@ -355,7 +329,6 @@ export class CustomVisualManager {
       'P1'
     );
 
-    // Opponent placeholder icon in 1v1 (left side of divider)
     if (state.isMultiplayer) {
       this.drawIcon(
         ctx,
@@ -403,7 +376,6 @@ export class CustomVisualManager {
       return;
     }
 
-    // Minimal geometric placeholder icon (pure white/black flat square)
     const half = size * 0.42;
     ctx.fillStyle = isLosing ? '#222222' : '#ffffff';
     ctx.strokeStyle = '#000000';

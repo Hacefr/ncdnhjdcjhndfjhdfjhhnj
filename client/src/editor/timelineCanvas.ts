@@ -44,6 +44,7 @@ export class TimelineCanvas {
   private waveformDurationMs = 0;
 
   private draggingHoldNoteId: string | null = null;
+  private marqueeBox: { startX: number; startY: number; currentX: number; currentY: number } | null = null;
   private rafId: number | null = null;
   private destroyed = false;
 
@@ -121,7 +122,6 @@ export class TimelineCanvas {
     }
     const bpm = chart.bpm > 0 ? chart.bpm : 120;
     const beatMs = 60000 / bpm;
-    // snapDivision: 4 = quarter (1 beat), 8 = eighth (1/2 beat), 16 = 1/4 beat, 32 = 1/8 beat
     const stepMs = (beatMs * 4) / state.snapDivision;
     const rel = clamped - chart.offsetMs;
     const snapped = Math.round(rel / stepMs) * stepMs + chart.offsetMs;
@@ -161,7 +161,6 @@ export class TimelineCanvas {
       const headY = this.timeToY(note.timeMs, nowMs, m);
       const tailY = this.timeToY(note.timeMs + note.holdMs, nowMs, m);
 
-      // Check tail handle first when hold exists
       if (note.holdMs > 0 && Math.abs(y - tailY) <= 12) {
         return { note, part: 'tail' };
       }
@@ -198,8 +197,8 @@ export class TimelineCanvas {
     const { x, y } = this.getCanvasCoords(e);
     const m = this.getMetrics();
     const nowMs = this.cb.getTimeMs();
+    const relX = x - m.gridLeft;
 
-    // Right click deletes note
     if (e.button === 2) {
       const hit = this.hitTestNote(x, y, nowMs, m);
       if (hit) {
@@ -210,7 +209,6 @@ export class TimelineCanvas {
 
     if (e.button !== 0) return;
 
-    // Check event track click
     const hitEv = this.hitTestEvent(x, y, nowMs, m);
     if (hitEv) {
       this.cb.onSelectNote(null, false);
@@ -218,7 +216,6 @@ export class TimelineCanvas {
       return;
     }
 
-    // Check existing note hit
     const hit = this.hitTestNote(x, y, nowMs, m);
     if (hit) {
       this.cb.onSelectEvent(null);
@@ -229,8 +226,13 @@ export class TimelineCanvas {
       return;
     }
 
-    // Empty lane click -> add note at snapped time (or drag to create hold)
-    const relX = x - m.gridLeft;
+    // Shift drag or clicking outside lanes starts Marquee Box Selection
+    if (e.shiftKey || relX < 0 || relX >= m.laneWidth * 4) {
+      this.marqueeBox = { startX: x, startY: y, currentX: x, currentY: y };
+      return;
+    }
+
+    // Inside lanes click -> add note at snapped time
     if (relX >= 0 && relX < m.laneWidth * 4) {
       const lane = Math.floor(relX / m.laneWidth) as Lane;
       const timeMs = this.snapTimeMs(this.yToTime(y, nowMs, m));
@@ -244,10 +246,30 @@ export class TimelineCanvas {
   };
 
   private handleMouseMove = (e: MouseEvent): void => {
-    if (!this.draggingHoldNoteId) return;
-    const { y } = this.getCanvasCoords(e);
+    const { x, y } = this.getCanvasCoords(e);
     const m = this.getMetrics();
     const nowMs = this.cb.getTimeMs();
+
+    if (this.marqueeBox) {
+      this.marqueeBox.currentX = x;
+      this.marqueeBox.currentY = y;
+      const minX = Math.min(this.marqueeBox.startX, this.marqueeBox.currentX);
+      const maxX = Math.max(this.marqueeBox.startX, this.marqueeBox.currentX);
+      const minY = Math.min(this.marqueeBox.startY, this.marqueeBox.currentY);
+      const maxY = Math.max(this.marqueeBox.startY, this.marqueeBox.currentY);
+
+      const chart = this.cb.getChart();
+      for (const n of chart.notes) {
+        const cx = m.gridLeft + n.lane * m.laneWidth + m.laneWidth / 2;
+        const cy = this.timeToY(n.timeMs, nowMs, m);
+        if (cx >= minX && cx <= maxX && cy >= minY && cy <= maxY) {
+          this.cb.onSelectNote(n.id, true);
+        }
+      }
+      return;
+    }
+
+    if (!this.draggingHoldNoteId) return;
     const chart = this.cb.getChart();
     const note = chart.notes.find((n) => n.id === this.draggingHoldNoteId);
     if (!note) return;
@@ -259,6 +281,7 @@ export class TimelineCanvas {
 
   private handleMouseUp = (): void => {
     this.draggingHoldNoteId = null;
+    this.marqueeBox = null;
   };
 
   private handleContextMenu = (e: MouseEvent): void => {
@@ -283,11 +306,9 @@ export class TimelineCanvas {
 
     ctx.clearRect(0, 0, m.w, m.h);
 
-    // Semi-transparent black grid column so video preview remains subtly visible behind
     ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
     ctx.fillRect(m.gridLeft, 0, m.gridWidth, m.h);
 
-    // Draw subtle vertical audio waveform inside the 4-lane column
     if (this.waveformPeaks && this.waveformDurationMs > 0) {
       const centerX = m.gridLeft + m.laneWidth * 2;
       const halfSpan = m.laneWidth * 1.9;
@@ -305,7 +326,6 @@ export class TimelineCanvas {
       }
     }
 
-    // Beat grid lines
     const bpm = chart.bpm > 0 ? chart.bpm : 120;
     const beatMs = 60000 / bpm;
     const subDiv = state.snapDivision > 4 ? state.snapDivision / 4 : 1;
@@ -342,7 +362,6 @@ export class TimelineCanvas {
       }
     }
 
-    // Vertical lane separators
     ctx.strokeStyle = '#2c2c2c';
     ctx.lineWidth = 1;
     for (let i = 0; i <= 4; i++) {
@@ -358,7 +377,6 @@ export class TimelineCanvas {
     ctx.lineTo(rightEdge, m.h);
     ctx.stroke();
 
-    // StartPos marker line
     const spY = this.timeToY(state.startPosMs, nowMs, m);
     if (spY >= -20 && spY <= m.h + 20) {
       ctx.save();
@@ -378,7 +396,6 @@ export class TimelineCanvas {
       ctx.restore();
     }
 
-    // EndPos marker line
     if (state.endPosMs !== null) {
       const epY = this.timeToY(state.endPosMs, nowMs, m);
       if (epY >= -20 && epY <= m.h + 20) {
@@ -405,7 +422,6 @@ export class TimelineCanvas {
       }
     }
 
-    // Playhead receptors bar
     ctx.strokeStyle = this.cb.isRecording() ? '#d93838' : '#ffffff';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -416,19 +432,17 @@ export class TimelineCanvas {
     const noteSize = m.laneWidth * 0.78;
     for (let i = 0; i < 4; i++) {
       const cx = m.gridLeft + i * m.laneWidth + m.laneWidth / 2;
-      drawDefaultReceptor(ctx, cx, m.playheadY, noteSize, i as Lane, recLanes[i], 0.9);
+      drawDefaultReceptor(ctx, cx, m.playheadY, noteSize, i as Lane, recLanes[i], 0.9, 'single_custom', '#ffea00');
     }
 
-    // Draw hold bars
     for (const note of chart.notes) {
       if (note.holdMs <= 0) continue;
       const headY = this.timeToY(note.timeMs, nowMs, m);
       const tailY = this.timeToY(note.timeMs + note.holdMs, nowMs, m);
       if (Math.max(headY, tailY) < -40 || Math.min(headY, tailY) > m.h + 40) continue;
       const cx = m.gridLeft + note.lane * m.laneWidth + m.laneWidth / 2;
-      drawDefaultHold(ctx, cx, headY, tailY, noteSize, 1);
+      drawDefaultHold(ctx, cx, headY, tailY, noteSize, note.lane, 1, 'single_custom', '#ffea00');
 
-      // Tail drag handle
       const isSel = selectedNotes.has(note.id);
       ctx.fillStyle = isSel ? '#ffffff' : '#999999';
       ctx.strokeStyle = '#000000';
@@ -437,12 +451,11 @@ export class TimelineCanvas {
       ctx.strokeRect(cx - 10, tailY - 4, 20, 8);
     }
 
-    // Draw note heads
     for (const note of chart.notes) {
       const y = this.timeToY(note.timeMs, nowMs, m);
       if (y < -noteSize || y > m.h + noteSize) continue;
       const cx = m.gridLeft + note.lane * m.laneWidth + m.laneWidth / 2;
-      drawDefaultNote(ctx, cx, y, noteSize, note.lane, 1);
+      drawDefaultNote(ctx, cx, y, noteSize, note.lane, 1, 'single_custom', '#ffea00');
 
       if (selectedNotes.has(note.id)) {
         ctx.strokeStyle = '#ffffff';
@@ -451,7 +464,6 @@ export class TimelineCanvas {
       }
     }
 
-    // Draw timeline events in 5th column
     const evLeft = m.gridLeft + m.laneWidth * 4;
     for (const ev of chart.events) {
       const ey = this.timeToY(ev.timeMs, nowMs, m);
@@ -464,14 +476,19 @@ export class TimelineCanvas {
       ctx.strokeRect(evLeft + 4, ey - 9, m.eventsWidth - 8, 18);
 
       ctx.fillStyle = isSel ? '#000000' : '#ffffff';
-      ctx.font = '700 10px "JetBrains Mono", monospace';
+      ctx.font = '700 9px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const label = ev.type === 'bpm_change' ? `BPM ${ev.bpm}` : 'FLASH';
+
+      let label = 'EVT';
+      if (ev.type === 'bpm_change') label = `BPM ${ev.bpm}`;
+      else if (ev.type === 'screen_flash') label = 'FLASH';
+      else if (ev.type === 'particle_effect') label = 'PART';
+      else if (ev.type === 'camera_zoom') label = ev.isEnd ? 'END' : 'ZOOM';
+
       ctx.fillText(label, evLeft + m.eventsWidth / 2, ey);
     }
 
-    // Column header strip at top
     ctx.fillStyle = '#0d0d0d';
     ctx.fillRect(m.gridLeft, 0, m.gridWidth, 24);
     ctx.strokeStyle = '#2e2e2e';
@@ -488,6 +505,18 @@ export class TimelineCanvas {
       ctx.fillText(LANE_HEADERS[i], m.gridLeft + i * m.laneWidth + m.laneWidth / 2, 12);
     }
     ctx.fillText('EVT', evLeft + m.eventsWidth / 2, 12);
+
+    if (this.marqueeBox) {
+      const minX = Math.min(this.marqueeBox.startX, this.marqueeBox.currentX);
+      const maxX = Math.max(this.marqueeBox.startX, this.marqueeBox.currentX);
+      const minY = Math.min(this.marqueeBox.startY, this.marqueeBox.currentY);
+      const maxY = Math.max(this.marqueeBox.startY, this.marqueeBox.currentY);
+      ctx.fillStyle = 'rgba(255, 234, 0, 0.15)';
+      ctx.fillRect(minX, minY, maxX - minX, maxY - minY);
+      ctx.strokeStyle = '#ffea00';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(minX, minY, maxX - minX, maxY - minY);
+    }
   }
 
   destroy(): void {

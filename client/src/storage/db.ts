@@ -75,6 +75,7 @@ export async function saveScore(record: SongScoreRecord): Promise<void> {
       bestGrade:
         record.bestAccuracy >= existing.bestAccuracy ? record.bestGrade : existing.bestGrade,
       maxCombo: Math.max(existing.maxCombo, record.maxCombo),
+      comboBadge: record.comboBadge === 'PFC' ? 'PFC' : existing.comboBadge === 'PFC' ? 'PFC' : record.comboBadge === 'FC' ? 'FC' : existing.comboBadge || 'NONE',
       playCount: existing.playCount + 1,
       updatedAt: Date.now()
     };

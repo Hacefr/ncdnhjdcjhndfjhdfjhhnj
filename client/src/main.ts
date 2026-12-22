@@ -1,7 +1,9 @@
+import { renderCommunityHubScreen } from './ui/communityHub';
 import './styles/main.css';
 import { listSongs } from './storage/db';
 import { loadSettings } from './storage/settings';
 import type { AppScreen, UserSettings } from './types/fsi';
+import { openChangelogModal } from './ui/changelogModal';
 import { renderEditorScreen } from './ui/editor';
 import { renderFreeplayScreen } from './ui/freeplay';
 import {
@@ -12,6 +14,7 @@ import {
 import { renderMultiplayerScreen } from './ui/multiplayer';
 import { renderPlayScreen } from './ui/play';
 import { renderSettingsScreen } from './ui/settings';
+import { resolveSongVisualConsent } from './ui/visualConsentModal';
 import { renderWelcomeScreen } from './ui/welcome';
 
 const appEl = document.getElementById('app')!;
@@ -42,7 +45,8 @@ function showToast(message: string): void {
   }, 4000);
 }
 
-function handleImportComplete(res: ImportResult): void {
+// Prompt for custom visuals immediately when a song is loaded/imported!
+async function handleImportComplete(res: ImportResult): Promise<void> {
   if (res.imported.length > 0) {
     const first = res.imported[0];
     showToast(
@@ -50,6 +54,10 @@ function handleImportComplete(res: ImportResult): void {
         ? `IMPORTED "${first.manifest.title}" (.${first.manifest.format.toUpperCase()})`
         : `IMPORTED ${res.imported.length} PACKAGES TO LIBRARY`
     );
+
+    // Ask consent right then and there
+    await resolveSongVisualConsent(first, currentSettings);
+
     if (res.imported.length === 1 && first.manifest.format === 'fsi') {
       void navigate('editor', { songId: first.id });
     } else {
@@ -61,7 +69,7 @@ function handleImportComplete(res: ImportResult): void {
 }
 
 function triggerImport(): void {
-  promptImportDialog(handleImportComplete);
+  promptImportDialog((res) => void handleImportComplete(res));
 }
 
 let dragDepth = 0;
@@ -102,7 +110,7 @@ window.addEventListener('drop', async (e) => {
   if (!e.dataTransfer?.files || e.dataTransfer.files.length === 0) return;
   if (currentScreen === 'play') return;
   const res = await importPackageFiles(e.dataTransfer.files);
-  handleImportComplete(res);
+  await handleImportComplete(res);
 });
 
 async function navigate(screen: AppScreen, opts: NavOptions = {}): Promise<void> {
@@ -149,6 +157,11 @@ async function navigate(screen: AppScreen, opts: NavOptions = {}): Promise<void>
       onPlaytest: (songId, startFromMs) =>
         void navigate('play', { songId, startFromMs, returnScreen: 'editor' })
     });
+  } else if ((screen as string) === 'community') {
+    cleanupScreen = renderCommunityHubScreen(appEl, {
+      settings: currentSettings,
+      onNavigate: (next, songId) => void navigate(next, { songId })
+    });
   } else if (screen === 'multiplayer') {
     cleanupScreen = renderMultiplayerScreen(appEl, {
       settings: currentSettings,
@@ -160,3 +173,8 @@ async function navigate(screen: AppScreen, opts: NavOptions = {}): Promise<void>
 }
 
 void navigate('welcome');
+
+// Show Changelog popup once per version
+window.setTimeout(() => {
+  openChangelogModal(false);
+}, 300);

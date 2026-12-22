@@ -162,6 +162,7 @@ export function renderPlayScreen(
               bestAccuracy: res.accuracy,
               bestGrade: res.grade,
               maxCombo: res.maxCombo,
+              comboBadge: res.comboBadge,
               playCount: 1,
               updatedAt: Date.now()
             });

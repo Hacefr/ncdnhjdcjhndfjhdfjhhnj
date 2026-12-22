@@ -23,7 +23,38 @@ export interface ScreenFlashEvent {
   durationMs: number;
 }
 
-export type ChartEvent = BpmChangeEvent | ScreenFlashEvent;
+export type ParticleKind = 'burst_sides' | 'float_bottom';
+
+export interface ParticleEffectEvent {
+  id: string;
+  timeMs: number;
+  type: 'particle_effect';
+  kind: ParticleKind;
+  durationMs: number;
+  count: number;
+  size: number;
+  speed: number;
+  spinSpeed: number;
+  fadeDurationMs: number;
+  color?: string;
+  useCustomImage?: boolean;
+}
+
+export interface CameraZoomEvent {
+  id: string;
+  timeMs: number;
+  type: 'camera_zoom';
+  isEnd: boolean;
+  strength: number; // 1.05 to 1.35
+  bopOnBeat: boolean;
+  durationMs?: number; // optional timeout if no explicit End event placed
+}
+
+export type ChartEvent =
+  | BpmChangeEvent
+  | ScreenFlashEvent
+  | ParticleEffectEvent
+  | CameraZoomEvent;
 
 export interface ChartData {
   bpm: number;
@@ -48,6 +79,8 @@ export interface SongCustomVisualFlags {
   hasTrackBar: boolean;
   hasCharacter: boolean;
   hasFlashes: boolean;
+  hasParticles: boolean;
+  hasCustomParticleImage: boolean;
 }
 
 export interface SongManifest {
@@ -77,6 +110,7 @@ export interface SongAssetBlobs {
   trackBarIcon?: Blob;
   characterSheet?: Blob;
   characterXml?: string;
+  particleImage?: Blob;
 }
 
 export interface StoredSong {
@@ -90,6 +124,7 @@ export interface StoredSong {
 }
 
 export type LetterGrade = 'S+' | 'S' | 'A' | 'B' | 'C' | 'D' | 'F';
+export type ComboBadge = 'PFC' | 'FC' | 'NONE';
 
 export interface SongScoreRecord {
   songId: string;
@@ -98,6 +133,7 @@ export interface SongScoreRecord {
   bestAccuracy: number;
   bestGrade: LetterGrade;
   maxCombo: number;
+  comboBadge: ComboBadge;
   playCount: number;
   updatedAt: number;
 }
@@ -110,6 +146,8 @@ export interface GameplayModifiers {
   autoplay: boolean;
 }
 
+export type NoteColorMode = 'monochrome' | 'single_custom' | 'lane_colors';
+
 export interface UserSettings {
   keybinds: [string, string, string, string];
   secondaryKeybinds: [string, string, string, string];
@@ -119,7 +157,12 @@ export interface UserSettings {
   audioOffsetMs: number;
   hitsoundsEnabled: boolean;
   disableScreenFlashes: boolean;
+  disableParticles: boolean;
   safeStreamerMode: boolean;
+
+  // Note color options (Default: Yellow!)
+  noteColorMode: NoteColorMode;
+  noteCustomColor: string; // e.g. '#ffea00' (Yellow)
 
   // All custom visuals OFF by default (intended look + safety)
   enableCustomPortraits: boolean;
@@ -143,7 +186,6 @@ export interface UserSettings {
   opponentLaneOpacity: number;
   opponentLaneScale: number;
 
-  // Dedicated server URL (blank = auto-detect)
   serverUrl: string;
   playerName: string;
 }
@@ -154,4 +196,5 @@ export type AppScreen =
   | 'editor'
   | 'play'
   | 'multiplayer'
-  | 'settings';
+  | 'settings'
+  | 'community';

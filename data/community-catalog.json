@@ -1,0 +1,33 @@
+[
+  {
+    "id": "mxzbc4la-0roneth",
+    "title": "Public server track test",
+    "artist": "",
+    "charter": "",
+    "difficulty": "STANDARD",
+    "bpm": 120,
+    "noteCount": 17,
+    "durationMs": 60000,
+    "chartHash": "dfaa39e63aaf2473f9e12d0e4e49b14fdd5068bd3c538671129dce09098546a2",
+    "youtubeUrl": "",
+    "isOriginalSong": false,
+    "fileSizeBytes": 2057,
+    "storagePath": "/data/community-packages/mxzbc4la-0roneth.fsip",
+    "customVisuals": {
+      "hasPortrait": false,
+      "hasCardIcon": false,
+      "hasNoteSkin": false,
+      "hasTrackBar": false,
+      "hasCharacter": false,
+      "hasFlashes": false,
+      "hasParticles": false,
+      "hasCustomParticleImage": false
+    },
+    "verified": false,
+    "featured": false,
+    "downloads": 1,
+    "plays": 0,
+    "createdAt": 1797980850576,
+    "updatedAt": 1797980850576
+  }
+]

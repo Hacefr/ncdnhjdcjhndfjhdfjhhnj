@@ -1168,3 +1168,167 @@ input[type='checkbox'] {
   transition: width 0.08s linear;
 }
 
+
+/* Marker Pin Bar (From Sketch) */
+.marker-bar-container {
+  position: relative;
+  width: 100%;
+  height: 28px;
+  background: #090909;
+  border-top: 1px solid #222222;
+  border-bottom: 1px solid #222222;
+  user-select: none;
+}
+
+.marker-bar-track {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+}
+
+.marker-bar-progress {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(255, 234, 0, 0.12);
+  pointer-events: none;
+}
+
+.marker-bar-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #ffffff;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.marker-pin {
+  position: absolute;
+  top: 2px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  z-index: 4;
+}
+
+.marker-pin-flag {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  background: #000000;
+  border: 1px solid #ffffff;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.marker-pin-line {
+  width: 1px;
+  height: 8px;
+  background: #ffffff;
+}
+
+.marker-pin.startpos .marker-pin-flag { border-color: #ffea00; color: #ffea00; }
+.marker-pin.startpos .marker-pin-line { background: #ffea00; }
+
+.marker-pin.endpos .marker-pin-flag { border-color: #ff3b56; color: #ff3b56; }
+.marker-pin.endpos .marker-pin-line { background: #ff3b56; }
+
+.marker-pin.particles .marker-pin-flag { border-color: #00e5ff; color: #00e5ff; }
+.marker-pin.particles .marker-pin-line { background: #00e5ff; }
+
+.marker-pin.zoom .marker-pin-flag { border-color: #c242ff; color: #c242ff; }
+.marker-pin.zoom .marker-pin-line { background: #c242ff; }
+
+.marker-pin.selected .marker-pin-flag {
+  background: #ffffff;
+  color: #000000;
+}
+
+/* Badge Styles */
+.badge-pfc {
+  border: 1px solid #ffea00;
+  color: #ffea00;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  font-weight: 800;
+}
+
+.badge-fc {
+  border: 1px solid #00e5ff;
+  color: #00e5ff;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  font-weight: 800;
+}
+
+/* Community Hub Styles */
+.hub-screen {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-rows: 56px 1fr 40px;
+  background: var(--bg);
+}
+
+.hub-topbar {
+  display: grid;
+  grid-template-columns: 140px 1fr auto;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  padding: 0 20px;
+  background: var(--surface);
+  gap: 16px;
+}
+
+.hub-search-input {
+  width: 260px;
+  max-width: 100%;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.badge-verified {
+  border: 1px solid #ffea00;
+  color: #ffea00;
+  background: rgba(255, 234, 0, 0.1);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 2px 6px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.badge-featured {
+  border: 1px solid #c242ff;
+  color: #c242ff;
+  background: rgba(194, 66, 255, 0.1);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 2px 6px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.badge-original {
+  border: 1px solid #00e5ff;
+  color: #00e5ff;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 2px 6px;
+  font-weight: 700;
+}
+
+.admin-badge {
+  color: #ff3b56;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}

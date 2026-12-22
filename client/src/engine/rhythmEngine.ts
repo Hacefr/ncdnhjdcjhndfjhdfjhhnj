@@ -2,6 +2,7 @@ import { MediaClock } from '../audio/mediaClock';
 import type {
   ChartEvent,
   ChartNote,
+  ComboBadge,
   GameplayModifiers,
   Lane,
   LetterGrade,
@@ -15,8 +16,10 @@ import {
 import {
   drawDefaultHold,
   drawDefaultNote,
-  drawDefaultReceptor
+  drawDefaultReceptor,
+  drawNoteHitSplash
 } from '../visuals/defaultArrows';
+import { ForegroundParticleSystem } from '../visuals/particleSystem';
 
 export type Judgment = 'SICK' | 'GOOD' | 'BAD' | 'MISS';
 
@@ -36,6 +39,7 @@ export interface PlayResults {
   accuracy: number;
   grade: LetterGrade;
   maxCombo: number;
+  comboBadge: ComboBadge;
   counts: Record<Judgment, number>;
   avgOffsetMs: number;
   completed: boolean;
@@ -62,6 +66,7 @@ interface RuntimeNote {
   holdMs: number;
   judged: boolean;
   missed: boolean;
+  missedAtMs?: number;
   holding: boolean;
   holdDone: boolean;
 }
@@ -69,6 +74,12 @@ interface RuntimeNote {
 interface ActiveFlash {
   color: string;
   opacity: number;
+  startTimeMs: number;
+  durationMs: number;
+}
+
+interface ActiveSplash {
+  lane: Lane;
   startTimeMs: number;
   durationMs: number;
 }
@@ -99,7 +110,6 @@ const SCORES: Record<Judgment, number> = {
   MISS: 0
 };
 
-// Visual grace delay (ms) on opponent mini-lane so latency never causes ghost hits or fake misses
 const OPPONENT_VISUAL_BUFFER_MS = 140;
 
 export function computeLetterGrade(acc: number): LetterGrade {
@@ -118,6 +128,8 @@ export class RhythmEngine {
   private videoEl: HTMLVideoElement;
   private clock = new MediaClock();
   private visuals = new CustomVisualManager();
+  private particles = new ForegroundParticleSystem();
+
   private song: StoredSong;
   private settings: UserSettings;
   private modifiers: GameplayModifiers;
@@ -147,8 +159,16 @@ export class RhythmEngine {
 
   private lastJudgment: { text: Judgment; offsetMs: number; shownAtMs: number } | null = null;
   private activeFlashes: ActiveFlash[] = [];
+  private activeSplashes: ActiveSplash[] = [];
+  private comboMilestoneCallout: { text: string; shownAtMs: number } | null = null;
 
-  // 1v1 Multiplayer Opponent Live State
+  // Camera Beat Bump & Zoom
+  private zoomActive = false;
+  private zoomStrength = 1.0;
+  private zoomBopOnBeat = false;
+  private zoomAutoEndMs: number | null = null;
+
+  // 1v1 & 2-4P Rivals
   private opponentAcc = 100;
   private opponentCombo = 0;
   private opponentHits = new Map<string, JudgedNoteEvent>();
@@ -156,12 +176,13 @@ export class RhythmEngine {
   private opponentLaneFlashUntil: [number, number, number, number] = [0, 0, 0, 0];
   private rivals = new Map<string, { id: string; name: string; accuracy: number; combo: number; score: number }>();
   private trackedRivalId: string | null = null;
-  private trackedRivalName = "OPPONENT";
+  private trackedRivalName = 'OPPONENT';
 
   private showTrackBar = false;
   private showYourCharacter = false;
 
   private rafId: number | null = null;
+  private lastLoopTime = performance.now();
   private paused = false;
   private finished = false;
   private destroyed = false;
@@ -212,6 +233,7 @@ export class RhythmEngine {
     } else if (opts.opponentName) {
       this.trackedRivalName = opts.opponentName;
     }
+
     this.buildKeyMap();
     this.prepareChart();
   }
@@ -279,7 +301,6 @@ export class RhythmEngine {
       score: evt.score
     });
 
-    // Pick highest-accuracy rival for Track Bar & Mini-Lane focus
     let top = this.rivals.get(playerId)!;
     for (const r of this.rivals.values()) {
       if (r.accuracy > top.accuracy || (r.accuracy === top.accuracy && r.score > top.score)) {
@@ -302,16 +323,21 @@ export class RhythmEngine {
     const safe = this.settings.safeStreamerMode;
     const songConsent = Boolean(this.opts.allowSongCustomVisuals) && !safe;
 
-    await this.visuals.load(this.song.assets, {
-      allowNoteSkin: !safe && (this.settings.enableSongCustomSkins || songConsent),
-      allowTrackBar: this.showTrackBar,
-      allowYourCharacter: this.showYourCharacter,
-      allowOpponentCharacter:
-        !safe &&
-        this.settings.enableCustomCharacters &&
-        this.settings.showOpponentCharacter &&
-        this.settings.allowOpponentCustomVisuals
-    });
+    await Promise.all([
+      this.visuals.load(this.song.assets, {
+        allowNoteSkin: !safe && (this.settings.enableSongCustomSkins || songConsent),
+        allowTrackBar: this.showTrackBar,
+        allowYourCharacter: this.showYourCharacter,
+        allowOpponentCharacter:
+          !safe &&
+          this.settings.enableCustomCharacters &&
+          this.settings.showOpponentCharacter &&
+          this.settings.allowOpponentCustomVisuals
+      }),
+      this.particles.loadCustomImage(
+        !safe && songConsent ? this.song.assets.particleImage : undefined
+      )
+    ]);
 
     const videoOffset = this.song.editor?.videoOffsetMs ?? 0;
     const loadedDuration = await this.clock.load({
@@ -346,6 +372,7 @@ export class RhythmEngine {
 
     const leadInMs = Math.max(800, 1200 * this.modifiers.rate);
     await this.clock.play(this.startTimeMs - leadInMs);
+    this.lastLoopTime = performance.now();
     this.loop();
   }
 
@@ -358,12 +385,21 @@ export class RhythmEngine {
   resume(): void {
     if (!this.paused || this.finished) return;
     this.paused = false;
+    this.lastLoopTime = performance.now();
     void this.clock.play();
   }
 
   getAccuracy(): number {
     if (this.totalJudged === 0) return 100;
     return (this.totalWeight / this.totalJudged) * 100;
+  }
+
+  getComboBadge(): ComboBadge {
+    if (this.counts.MISS > 0) return 'NONE';
+    if (this.totalJudged > 0 && this.counts.GOOD === 0 && this.counts.BAD === 0) {
+      return 'PFC';
+    }
+    return this.totalJudged > 0 ? 'FC' : 'NONE';
   }
 
   private handleResize = (): void => {
@@ -412,6 +448,7 @@ export class RhythmEngine {
       if (note.lane === lane && note.holding && !note.holdDone) {
         const tailTime = note.timeMs + note.holdMs;
         const heldFraction = note.holdMs > 0 ? (nowMs - note.timeMs) / note.holdMs : 1;
+        // 60% hold-note forgiveness: letting go after 60% counts as completed!
         if (heldFraction >= 0.6 || nowMs >= tailTime - 110) {
           note.holdDone = true;
           note.holding = false;
@@ -453,8 +490,13 @@ export class RhythmEngine {
     best.judged = true;
     if (judge === 'MISS') {
       best.missed = true;
-    } else if (best.holdMs > 0) {
-      best.holding = true;
+      best.missedAtMs = nowMs;
+    } else {
+      // Trigger receptor note splash on hit!
+      this.activeSplashes.push({ lane, startTimeMs: nowMs, durationMs: 240 });
+      if (best.holdMs > 0) {
+        best.holding = true;
+      }
     }
 
     this.offsetSum += offsetMs;
@@ -480,6 +522,14 @@ export class RhythmEngine {
       if (this.combo > this.maxCombo) this.maxCombo = this.combo;
       this.score += SCORES[judgment] + Math.min(this.combo, 50) * 5;
       this.visuals.triggerPose(LANE_TO_POSE[note.lane], songTimeMs, Math.max(300, note.holdMs));
+
+      // Combo milestone callouts (50, 100, 200, 300...)
+      if (this.combo > 0 && this.combo % 50 === 0) {
+        this.comboMilestoneCallout = {
+          text: `${this.combo} COMBO!`,
+          shownAtMs: performance.now()
+        };
+      }
     }
 
     this.lastJudgment = { text: judgment, offsetMs, shownAtMs: performance.now() };
@@ -503,6 +553,7 @@ export class RhythmEngine {
         note.judged = true;
         if (note.holdMs > 0) note.holding = true;
         if (this.settings.hitsoundsEnabled) this.clock.playHitsound();
+        this.activeSplashes.push({ lane: note.lane, startTimeMs: nowMs, durationMs: 240 });
         this.recordJudgment(note, 'SICK', 0, nowMs);
       }
       if (note.judged && !note.missed) {
@@ -519,10 +570,11 @@ export class RhythmEngine {
     this.lanePressed = activeLanes;
   }
 
-  private updateGameLogic(nowMs: number): void {
+  private updateGameLogic(nowMs: number, w: number, h: number): void {
     while (this.nextEventIndex < this.events.length) {
       const ev = this.events[this.nextEventIndex];
       if (ev.timeMs > nowMs) break;
+
       if (ev.type === 'bpm_change') {
         this.currentBpm = ev.bpm;
       } else if (ev.type === 'screen_flash' && !this.settings.disableScreenFlashes) {
@@ -532,8 +584,24 @@ export class RhythmEngine {
           startTimeMs: ev.timeMs,
           durationMs: Math.max(50, ev.durationMs)
         });
+      } else if (ev.type === 'particle_effect' && !this.settings.disableParticles) {
+        this.particles.spawn(ev, w, h);
+      } else if (ev.type === 'camera_zoom') {
+        if (ev.isEnd) {
+          this.zoomActive = false;
+        } else {
+          this.zoomActive = true;
+          this.zoomStrength = ev.strength || 1.15;
+          this.zoomBopOnBeat = Boolean(ev.bopOnBeat);
+          this.zoomAutoEndMs = ev.durationMs ? ev.timeMs + ev.durationMs : null;
+        }
       }
+
       this.nextEventIndex += 1;
+    }
+
+    if (this.zoomActive && this.zoomAutoEndMs !== null && nowMs >= this.zoomAutoEndMs) {
+      this.zoomActive = false;
     }
 
     if (this.modifiers.autoplay) {
@@ -543,6 +611,7 @@ export class RhythmEngine {
         if (!note.judged && !note.missed && nowMs - note.timeMs > WINDOW_MISS) {
           note.judged = true;
           note.missed = true;
+          note.missedAtMs = nowMs;
           this.recordJudgment(note, 'MISS', WINDOW_MISS, nowMs);
         }
         if (note.holding && !note.holdDone) {
@@ -570,6 +639,7 @@ export class RhythmEngine {
       accuracy: acc,
       grade: computeLetterGrade(acc),
       maxCombo: this.maxCombo,
+      comboBadge: this.getComboBadge(),
       counts: { ...this.counts },
       avgOffsetMs: this.offsetCount > 0 ? this.offsetSum / this.offsetCount : 0,
       completed: true
@@ -580,21 +650,47 @@ export class RhythmEngine {
     if (this.destroyed) return;
     this.rafId = requestAnimationFrame(this.loop);
 
+    const now = performance.now();
+    const dtMs = Math.min(50, now - this.lastLoopTime);
+    this.lastLoopTime = now;
+
     const nowMs = this.getSongTimeMs();
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+
+    const beatMs = 60000 / Math.max(20, this.currentBpm);
+    const beatPhase = (((nowMs - this.song.chart.offsetMs) % beatMs) + beatMs) % beatMs / beatMs;
+
     if (!this.paused && !this.finished) {
       this.clock.syncVideo(this.clock.getTimeMs(), false);
-      this.updateGameLogic(nowMs);
+      this.updateGameLogic(nowMs, w, h);
+      this.particles.update(dtMs, w, h, beatPhase);
     }
-    this.render(nowMs);
+    this.render(nowMs, beatPhase);
   };
 
-  private render(nowMs: number): void {
+  private render(nowMs: number, beatPhase: number): void {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     const ctx = this.ctx;
 
     ctx.clearRect(0, 0, w, h);
 
+    // Camera Beat Bump / Zoom transform
+    let cameraScale = 1.0;
+    if (this.zoomActive) {
+      const bop = this.zoomBopOnBeat ? Math.max(0, 1 - beatPhase * 3) : 1;
+      cameraScale = 1.0 + (this.zoomStrength - 1.0) * bop;
+    }
+
+    ctx.save();
+    if (cameraScale !== 1.0) {
+      ctx.translate(w / 2, h / 2);
+      ctx.scale(cameraScale, cameraScale);
+      ctx.translate(-w / 2, -h / 2);
+    }
+
+    // Video / background dim
     if (!this.song.videoBlob) {
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, w, h);
@@ -603,10 +699,7 @@ export class RhythmEngine {
       ctx.fillRect(0, 0, w, h);
     }
 
-    const beatMs = 60000 / Math.max(20, this.currentBpm);
-    const beatPhase = (((nowMs - this.song.chart.offsetMs) % beatMs) + beatMs) % beatMs / beatMs;
-
-    // Optional custom character sprite sheet (off by default)
+    // Character layer
     if (this.showYourCharacter) {
       this.visuals.drawCharacter(ctx, w, h, Math.max(0, nowMs), beatPhase);
     }
@@ -626,20 +719,34 @@ export class RhythmEngine {
     const pxPerMs = (0.45 * this.settings.scrollSpeed) / this.modifiers.rate;
     const dir = downscroll ? -1 : 1;
 
-    // 1v1 Opponent Mini-Lane (Left / Right / Off) using anti-desync timestamped buffer
+    // Rivals Mini-Lane
     if (this.opts.isMultiplayer && this.settings.opponentLanePosition !== 'off') {
       this.renderOpponentMiniLane(ctx, w, h, nowMs, noteSize, pxPerMs, downscroll);
     }
 
+    const colorMode = this.settings.noteColorMode || 'single_custom';
+    const customColor = this.settings.noteCustomColor || '#ffea00';
+
     // Draw player receptors
     for (let i = 0; i < 4; i++) {
       const x = startX + i * laneSpacing;
-      this.visuals.drawReceptor(ctx, x, receptorY, noteSize, i as Lane, this.lanePressed[i], 1);
+      this.visuals.drawReceptor(
+        ctx,
+        x,
+        receptorY,
+        noteSize,
+        i as Lane,
+        this.lanePressed[i],
+        1,
+        colorMode,
+        customColor
+      );
     }
 
     // Draw holds
     for (const note of this.notes) {
-      if (note.holdMs <= 0 || note.holdDone || note.missed) continue;
+      if (note.holdMs <= 0 || note.holdDone) continue;
+      const isMiss = note.missed;
       const headTime = note.holding ? Math.max(nowMs, note.timeMs) : note.timeMs;
       const tailTime = note.timeMs + note.holdMs;
       const headY = receptorY + (headTime - nowMs) * pxPerMs * dir;
@@ -648,34 +755,83 @@ export class RhythmEngine {
       if (Math.min(headY, tailY) > h + 100 || Math.max(headY, tailY) < -100) continue;
 
       let alpha = 1;
-      if (this.modifiers.hidden) {
+      if (isMiss && note.missedAtMs !== undefined) {
+        alpha = Math.max(0, 1 - (nowMs - note.missedAtMs) / 280);
+      } else if (this.modifiers.hidden) {
         const dist = Math.abs(headY - receptorY);
         const fadeStart = h * 0.42;
         const fadeEnd = h * 0.18;
         alpha = Math.max(0, Math.min(1, (dist - fadeEnd) / (fadeStart - fadeEnd)));
       }
+      if (alpha <= 0) continue;
+
       const x = startX + note.lane * laneSpacing;
-      this.visuals.drawHold(ctx, x, headY, tailY, noteSize, alpha);
+      this.visuals.drawHold(
+        ctx,
+        x,
+        headY,
+        tailY,
+        noteSize,
+        note.lane,
+        alpha,
+        colorMode,
+        customColor,
+        isMiss
+      );
     }
 
-    // Draw notes
+    // Draw notes (missed notes turn gray and dissolve smoothly!)
     for (const note of this.notes) {
-      if (note.judged) continue;
+      if (note.judged && !note.missed) continue;
+      const isMiss = note.missed;
       const y = receptorY + (note.timeMs - nowMs) * pxPerMs * dir;
       if (y < -noteSize || y > h + noteSize) continue;
 
       let alpha = 1;
-      if (this.modifiers.hidden) {
+      if (isMiss && note.missedAtMs !== undefined) {
+        alpha = Math.max(0, 1 - (nowMs - note.missedAtMs) / 280);
+      } else if (this.modifiers.hidden) {
         const dist = Math.abs(y - receptorY);
         const fadeStart = h * 0.42;
         const fadeEnd = h * 0.18;
         alpha = Math.max(0, Math.min(1, (dist - fadeEnd) / (fadeStart - fadeEnd)));
       }
+      if (alpha <= 0) continue;
+
       const x = startX + note.lane * laneSpacing;
-      this.visuals.drawNote(ctx, x, y, noteSize, note.lane, alpha);
+      this.visuals.drawNote(
+        ctx,
+        x,
+        y,
+        noteSize,
+        note.lane,
+        alpha,
+        colorMode,
+        customColor,
+        isMiss
+      );
     }
 
-    // Screen flash events
+    // Note Hit Splashes on receptors
+    for (let i = this.activeSplashes.length - 1; i >= 0; i--) {
+      const sp = this.activeSplashes[i];
+      const prog = (nowMs - sp.startTimeMs) / sp.durationMs;
+      if (prog >= 1) {
+        this.activeSplashes.splice(i, 1);
+        continue;
+      }
+      const x = startX + sp.lane * laneSpacing;
+      drawNoteHitSplash(ctx, x, receptorY, noteSize, sp.lane, prog, colorMode, customColor);
+    }
+
+    // Foreground Particles (Overlaying notes!)
+    if (!this.settings.disableParticles) {
+      this.particles.render(ctx);
+    }
+
+    ctx.restore(); // Restore camera zoom
+
+    // Screen flash events (flat solid overlay)
     for (let i = this.activeFlashes.length - 1; i >= 0; i--) {
       const f = this.activeFlashes[i];
       const elapsed = nowMs - f.startTimeMs;
@@ -691,7 +847,7 @@ export class RhythmEngine {
       ctx.restore();
     }
 
-    // Optional FNF-style Accuracy Track Bar (off by default)
+    // FNF-style Track Bar
     if (this.showTrackBar) {
       this.visuals.drawTrackBar(ctx, w, h, this.settings, {
         playerAcc: this.getAccuracy(),
@@ -734,7 +890,6 @@ export class RhythmEngine {
     const oppPxPerMs = pxPerMs * scale;
     const perfNow = performance.now();
 
-    // Trigger receptor animations strictly linked to real note IDs as they reach receptor
     for (const note of this.rawChartNotes) {
       if (this.opponentPopped.has(note.id)) continue;
       const evt = this.opponentHits.get(note.id);
@@ -749,7 +904,7 @@ export class RhythmEngine {
     for (let i = 0; i < 4; i++) {
       const x = leftX + i * spacing;
       const pressed = perfNow < this.opponentLaneFlashUntil[i];
-      drawDefaultReceptor(ctx, x, receptorY, oppNoteSize, i as Lane, pressed, opacity);
+      drawDefaultReceptor(ctx, x, receptorY, oppNoteSize, i as Lane, pressed, opacity, 'monochrome');
     }
 
     for (const note of this.rawChartNotes) {
@@ -763,12 +918,11 @@ export class RhythmEngine {
 
       if (note.holdMs > 0) {
         const tailY = receptorY + (note.timeMs + note.holdMs - oppTimeMs) * oppPxPerMs * dir;
-        drawDefaultHold(ctx, x, y, tailY, oppNoteSize, opacity);
+        drawDefaultHold(ctx, x, y, tailY, oppNoteSize, note.lane, opacity, 'monochrome');
       }
-      drawDefaultNote(ctx, x, y, oppNoteSize, note.lane, opacity);
+      drawDefaultNote(ctx, x, y, oppNoteSize, note.lane, opacity, 'monochrome');
     }
 
-    // Opponent live accuracy readout above/below mini-lane
     ctx.save();
     ctx.globalAlpha = Math.min(1, opacity + 0.35);
     ctx.font = '700 11px "JetBrains Mono", monospace';
@@ -813,25 +967,16 @@ export class RhythmEngine {
     ctx.fillText(leftText, 18, 14);
 
     const accStr = `${this.getAccuracy().toFixed(2)}%`;
+    const badge = this.getComboBadge();
+    const badgeText = badge === 'PFC' ? ' [PFC]' : badge === 'FC' ? ' [FC]' : '';
     const rightText = this.opts.isMultiplayer
-      ? `YOU ${accStr}  |  TOP ${(this.trackedRivalName || this.opts.opponentName || 'OPP').toUpperCase()} ${this.opponentAcc.toFixed(2)}%`
-      : `SCORE ${this.score}  |  ACC ${accStr}  |  MISS ${this.counts.MISS}`;
+      ? `YOU ${accStr}${badgeText}  |  TOP ${(this.trackedRivalName || this.opts.opponentName || 'OPP').toUpperCase()} ${this.opponentAcc.toFixed(2)}%`
+      : `SCORE ${this.score}  |  ACC ${accStr}${badgeText}  |  MISS ${this.counts.MISS}`;
     ctx.textAlign = 'right';
     ctx.strokeText(rightText, w - 18, 14);
     ctx.fillText(rightText, w - 18, 14);
 
-    const activeMods: string[] = [];
-    if (this.modifiers.rate !== 1) activeMods.push(`${this.modifiers.rate.toFixed(2)}X`);
-    if (this.modifiers.mirror) activeMods.push('MIRROR');
-    if (this.modifiers.hidden) activeMods.push('HIDDEN');
-    if (this.modifiers.autoplay) activeMods.push('AUTOPLAY');
-    if (activeMods.length > 0) {
-      ctx.textAlign = 'right';
-      const modText = activeMods.join(' / ');
-      ctx.strokeText(modText, w - 18, 34);
-      ctx.fillText(modText, w - 18, 34);
-    }
-
+    // Judgment & combo display
     if (this.lastJudgment) {
       const age = performance.now() - this.lastJudgment.shownAtMs;
       if (age < 550) {
@@ -851,10 +996,24 @@ export class RhythmEngine {
       }
     }
 
-    // 3-4 Player Live Accuracy Standings Board (minimal flat monochrome)
+    // Milestone Callout (e.g. "100 COMBO!")
+    if (this.comboMilestoneCallout) {
+      const age = performance.now() - this.comboMilestoneCallout.shownAtMs;
+      if (age < 900) {
+        const alpha = age < 600 ? 1 : 1 - (age - 600) / 300;
+        ctx.globalAlpha = Math.max(0, alpha);
+        ctx.textAlign = 'center';
+        ctx.font = '800 18px "JetBrains Mono", monospace';
+        ctx.fillStyle = this.settings.noteCustomColor || '#ffea00';
+        ctx.strokeText(this.comboMilestoneCallout.text, w / 2, h * 0.38);
+        ctx.fillText(this.comboMilestoneCallout.text, w / 2, h * 0.38);
+      }
+    }
+
+    // 3-4 Player Live Standings Board
     if (this.opts.isMultiplayer && this.rivals.size >= 2) {
       const board = [
-        { name: (this.settings.playerName || "YOU") + " (YOU)", acc: this.getAccuracy(), score: this.score, isMe: true },
+        { name: (this.settings.playerName || 'YOU') + ' (YOU)', acc: this.getAccuracy(), score: this.score, isMe: true },
         ...Array.from(this.rivals.values()).map((r) => ({
           name: r.name,
           acc: r.accuracy,
@@ -869,20 +1028,20 @@ export class RhythmEngine {
       const rowH = 22;
       const bh = board.length * rowH + 10;
 
-      ctx.fillStyle = "rgba(0, 0, 0, 0.72)";
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
       ctx.fillRect(bx, by, bw, bh);
-      ctx.strokeStyle = "#444444";
+      ctx.strokeStyle = '#444444';
       ctx.lineWidth = 1;
       ctx.strokeRect(bx, by, bw, bh);
 
-      ctx.font = "700 11px \"JetBrains Mono\", monospace";
-      ctx.textBaseline = "middle";
+      ctx.font = '700 11px "JetBrains Mono", monospace';
+      ctx.textBaseline = 'middle';
       board.forEach((row, i) => {
         const ry = by + 5 + i * rowH + rowH / 2;
-        ctx.fillStyle = row.isMe ? "#ffffff" : "#aaaaaa";
-        ctx.textAlign = "left";
+        ctx.fillStyle = row.isMe ? '#ffffff' : '#aaaaaa';
+        ctx.textAlign = 'left';
         ctx.fillText(`#${i + 1} ${row.name.toUpperCase().slice(0, 14)}`, bx + 8, ry);
-        ctx.textAlign = "right";
+        ctx.textAlign = 'right';
         ctx.fillText(`${row.acc.toFixed(2)}%`, bx + bw - 8, ry);
       });
     }
@@ -896,6 +1055,8 @@ export class RhythmEngine {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    this.particles.clear();
+    this.particles.disposeImage();
     this.visuals.dispose();
     this.clock.dispose();
   }

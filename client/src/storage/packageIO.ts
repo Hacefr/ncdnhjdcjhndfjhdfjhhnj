@@ -29,6 +29,7 @@ interface AssetIndex {
   trackBarIcon?: string;
   characterSheet?: string;
   characterXml?: string;
+  particleImage?: string;
   videoOffsetMs?: number;
 }
 
@@ -124,7 +125,9 @@ export async function buildPackageBlob(
       hasNoteSkin: Boolean(source.assets.noteSkinAtlas || source.assets.receptorSkinAtlas),
       hasTrackBar: Boolean(source.assets.trackBarIcon),
       hasCharacter: Boolean(source.assets.characterSheet),
-      hasFlashes: exportChart.events.some((e) => e.type === 'screen_flash')
+      hasFlashes: exportChart.events.some((e) => e.type === 'screen_flash'),
+      hasParticles: exportChart.events.some((e) => e.type === 'particle_effect'),
+      hasCustomParticleImage: Boolean(source.assets.particleImage)
     },
     updatedAt: Date.now()
   };
@@ -157,6 +160,7 @@ export async function buildPackageBlob(
   packAsset('receptorSkinAtlas', source.assets.receptorSkinAtlas, 'receptor_skin', 'png');
   packAsset('trackBarIcon', source.assets.trackBarIcon, 'trackbar_icon', 'png');
   packAsset('characterSheet', source.assets.characterSheet, 'character', 'png');
+  packAsset('particleImage', source.assets.particleImage, 'particle', 'png');
 
   if (source.assets.characterXml) {
     assetIndex.characterXml = 'assets/character.xml';
@@ -255,6 +259,7 @@ export async function parsePackageFile(fileOrBlob: Blob, fileNameHint = ''): Pro
     receptorSkinAtlas: await readBlob(assetIndex.receptorSkinAtlas, 'image/png'),
     trackBarIcon: await readBlob(assetIndex.trackBarIcon, 'image/png'),
     characterSheet: await readBlob(assetIndex.characterSheet, 'image/png'),
+    particleImage: await readBlob(assetIndex.particleImage, 'image/png'),
     characterXml: assetIndex.characterXml
       ? await zip.file(assetIndex.characterXml)?.async('string')
       : undefined
@@ -290,7 +295,9 @@ export async function parsePackageFile(fileOrBlob: Blob, fileNameHint = ''): Pro
       hasNoteSkin: Boolean(assets.noteSkinAtlas || assets.receptorSkinAtlas),
       hasTrackBar: Boolean(assets.trackBarIcon),
       hasCharacter: Boolean(assets.characterSheet),
-      hasFlashes: chart.events.some((e) => e.type === 'screen_flash')
+      hasFlashes: chart.events.some((e) => e.type === 'screen_flash'),
+      hasParticles: chart.events.some((e) => e.type === 'particle_effect'),
+      hasCustomParticleImage: Boolean(assets.particleImage)
     },
     updatedAt: Date.now()
   };

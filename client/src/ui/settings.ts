@@ -1,5 +1,5 @@
 import { resetSettings, saveSettings } from '../storage/settings';
-import type { AppScreen, UserSettings } from '../types/fsi';
+import type { AppScreen, NoteColorMode, UserSettings } from '../types/fsi';
 import { escapeHtml, formatKeyCode } from './utils';
 
 export interface SettingsCallbacks {
@@ -65,6 +65,41 @@ export function renderSettingsScreen(
 
         <div class="settings-scroll">
           <div class="settings-container">
+            <div class="settings-section">
+              <h3>Arrow Colors And Visuals</h3>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">Arrow Color Mode</div>
+                  <div class="setting-sub">Yellow is the new signature default for singleplayer!</div>
+                </div>
+                <div class="setting-control">
+                  <select id="set-note-color-mode">
+                    <option value="single_custom" ${settings.noteColorMode === 'single_custom' ? 'selected' : ''}>CUSTOM COLOR (YELLOW DEFAULT)</option>
+                    <option value="lane_colors" ${settings.noteColorMode === 'lane_colors' ? 'selected' : ''}>LANE COLORS (PURPLE/CYAN/GREEN/RED)</option>
+                    <option value="monochrome" ${settings.noteColorMode === 'monochrome' ? 'selected' : ''}>CLASSIC MONOCHROME (WHITE)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">Arrow Custom Color</div>
+                  <div class="setting-sub">Used when Arrow Color Mode is set to Custom Color.</div>
+                </div>
+                <div class="setting-control">
+                  <input id="set-note-custom-color" type="color" value="${escapeHtml(settings.noteCustomColor || '#ffea00')}" />
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">Disable Particle FX</div>
+                  <div class="setting-sub">Toggles off foreground bursts and floating particles for performance.</div>
+                </div>
+                <input id="set-no-particles" type="checkbox" ${settings.disableParticles ? 'checked' : ''} />
+              </div>
+            </div>
+
             <div class="settings-section">
               <h3>Keybinds And Controls</h3>
               <div class="setting-row">
@@ -152,7 +187,7 @@ export function renderSettingsScreen(
               <h3>Safety And Custom Visuals (Disabled By Default)</h3>
               <p class="settings-note">
                 Custom portraits, track bars, character sprite sheets, and song skins are disabled by default
-                to preserve FSI's minimal look and protect against untrusted images.
+                to preserve FSI's clean look and protect against untrusted images.
               </p>
 
               <div class="setting-row">
@@ -200,15 +235,15 @@ export function renderSettingsScreen(
 
               <div class="setting-row">
                 <div>
-                  <div class="setting-label">Show Opponent Character (1v1)</div>
+                  <div class="setting-label">Show Opponent Character (Multiplayer)</div>
                 </div>
                 <input id="set-show-opp-char" type="checkbox" ${settings.showOpponentCharacter ? 'checked' : ''} />
               </div>
 
               <div class="setting-row">
                 <div>
-                  <div class="setting-label">Allow Opponent Custom Icons And Characters (1v1)</div>
-                  <div class="setting-sub">When off, opponents always use the default placeholder icon.</div>
+                  <div class="setting-label">Allow Opponent Custom Icons And Characters (Multiplayer)</div>
+                  <div class="setting-sub">When off, opponents always use default placeholder icons.</div>
                 </div>
                 <input id="set-allow-opp-custom" type="checkbox" ${settings.allowOpponentCustomVisuals ? 'checked' : ''} />
               </div>
@@ -248,7 +283,7 @@ export function renderSettingsScreen(
             </div>
 
             <div class="settings-section">
-              <h3>1v1 Multiplayer</h3>
+              <h3>Multiplayer (2-4 Players)</h3>
               <div class="setting-row">
                 <div class="setting-label">Player Name</div>
                 <input id="set-player-name" type="text" maxlength="20" value="${escapeHtml(settings.playerName)}" style="width:180px" />
@@ -326,6 +361,18 @@ export function renderSettingsScreen(
         render();
       });
     };
+
+    container.querySelector<HTMLSelectElement>('#set-note-color-mode')?.addEventListener('change', (e) => {
+      settings.noteColorMode = (e.target as HTMLSelectElement).value as NoteColorMode;
+      commit();
+    });
+
+    container.querySelector<HTMLInputElement>('#set-note-custom-color')?.addEventListener('change', (e) => {
+      settings.noteCustomColor = (e.target as HTMLInputElement).value;
+      commit();
+    });
+
+    bindCheckbox('#set-no-particles', 'disableParticles');
 
     container.querySelector<HTMLSelectElement>('#set-scroll-dir')?.addEventListener('change', (e) => {
       settings.scrollDirection = (e.target as HTMLSelectElement).value as 'upscroll' | 'downscroll';

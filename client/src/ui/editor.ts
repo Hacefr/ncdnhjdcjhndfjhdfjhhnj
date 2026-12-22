@@ -1,3 +1,4 @@
+import { openPublishModal } from './publishModal';
 import { openExportModal } from './exportModal';
 import { MediaClock } from '../audio/mediaClock';
 import { TimelineCanvas } from '../editor/timelineCanvas';
@@ -52,7 +53,9 @@ function createBlankSong(): StoredSong {
         hasNoteSkin: false,
         hasTrackBar: false,
         hasCharacter: false,
-        hasFlashes: false
+        hasFlashes: false,
+        hasParticles: false,
+        hasCustomParticleImage: false
       },
       createdAt: now,
       updatedAt: now
@@ -86,6 +89,7 @@ export function renderEditorScreen(
   let timeline: TimelineCanvas | null = null;
   let rafId: number | null = null;
   let destroyed = false;
+  let copiedNotesClipboard: ChartNote[] = [];
 
   const selectedNoteIds = new Set<string>();
   let selectedEventId: string | null = null;
@@ -136,6 +140,7 @@ export function renderEditorScreen(
           <button class="editor-btn-sm" id="ed-back">Back</button>
           <button class="editor-btn-sm primary" id="ed-save">Save To Library</button>
           <button class="editor-btn-sm" id="ed-export">Export .FSI / .FSIP</button>
+          <button class="editor-btn-sm" id="ed-publish">Publish To Hub</button>
           <button class="editor-btn-sm" id="ed-playtest">Playtest From StartPos</button>
         </div>
 
@@ -161,6 +166,13 @@ export function renderEditorScreen(
         <div class="editor-sidebar right" id="ed-right-panel"></div>
       </div>
 
+      <div class="marker-bar-container" id="ed-marker-bar">
+        <div class="marker-bar-track" id="ed-marker-track">
+          <div class="marker-bar-progress" id="ed-marker-prog"></div>
+          <div class="marker-bar-playhead" id="ed-marker-playhead"></div>
+          <div id="ed-marker-pins"></div>
+        </div>
+      </div>
       <div class="editor-bottombar">
         <span class="mono" style="font-size:12px;min-width:130px" id="ed-time-readout">0:00.00 / 1:00.00</span>
         <input class="editor-scrubber" id="ed-scrubber" type="range" min="0" max="60000" step="10" value="0" />
@@ -200,7 +212,9 @@ export function renderEditorScreen(
       hasNoteSkin: Boolean(song.assets.noteSkinAtlas || song.assets.receptorSkinAtlas),
       hasTrackBar: Boolean(song.assets.trackBarIcon),
       hasCharacter: Boolean(song.assets.characterSheet),
-      hasFlashes: song.chart.events.some((e) => e.type === 'screen_flash')
+      hasFlashes: song.chart.events.some((e) => e.type === 'screen_flash'),
+      hasParticles: song.chart.events.some((e) => e.type === 'particle_effect'),
+      hasCustomParticleImage: Boolean(song.assets.particleImage)
     };
   }
 
@@ -445,6 +459,10 @@ export function renderEditorScreen(
           <input type="file" id="in-char-sheet" accept="image/*" />
         </label>
         <label class="file-label">
+          ${song.assets.particleImage ? 'Replace Particle Image (PNG)' : 'Set Custom Particle Image (PNG)'}
+          <input type="file" id="in-particle-img" accept="image/*" />
+        </label>
+        <label class="file-label">
           ${song.assets.characterXml ? 'Replace Sparrow XML (.xml)' : 'Optional Sparrow XML (.xml)'}
           <input type="file" id="in-char-xml" accept=".xml,text/xml" />
         </label>
@@ -554,6 +572,14 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
       renderLeftPanel();
     });
 
+    leftPanel.querySelector<HTMLInputElement>("#in-particle-img")?.addEventListener("change", (e) => {
+      const file = (e.target as HTMLInputElement).files?.[0];
+      if (!file) return;
+      song.assets.particleImage = file;
+      updateVisualFlags();
+      renderLeftPanel();
+    });
+
     leftPanel.querySelector<HTMLInputElement>('#in-char-sheet')?.addEventListener('change', (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
@@ -582,27 +608,32 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
     const ed = getEditorState();
     const selNotes = song.chart.notes.filter((n) => selectedNoteIds.has(n.id));
     const singleNote = selNotes.length === 1 ? selNotes[0] : null;
-    const selEvent = selectedEventId
+    const selEvent: ChartEvent | null = selectedEventId
       ? song.chart.events.find((ev) => ev.id === selectedEventId) ?? null
       : null;
 
     const eventListHtml =
       song.chart.events.length === 0
-        ? `<div class="editor-status">NO EVENTS PLACED.</div>`
+        ? '<div class="editor-status">NO EVENTS PLACED.</div>'
         : song.chart.events
-            .map(
-              (ev) => `
-                <div class="event-item mono ${ev.id === selectedEventId ? 'selected' : ''}" data-ev="${ev.id}">
+            .map((ev) => {
+              let label = "EVENT";
+              if (ev.type === "bpm_change") label = `BPM ${ev.bpm}`;
+              else if (ev.type === "screen_flash") label = `FLASH ${ev.durationMs}MS`;
+              else if (ev.type === "particle_effect") label = `PARTICLES (${ev.kind === "burst_sides" ? "BURST" : "FLOAT"})`;
+              else if (ev.type === "camera_zoom") label = ev.isEnd ? "END ZOOM" : `ZOOM ${ev.strength.toFixed(2)}X`;
+              return `
+                <div class="event-item mono ${ev.id === selectedEventId ? "selected" : ""}" data-ev="${ev.id}">
                   <span>${formatDuration(ev.timeMs)}</span>
-                  <span>${ev.type === 'bpm_change' ? `BPM ${ev.bpm}` : `FLASH ${ev.durationMs}MS`}</span>
+                  <span>${label}</span>
                 </div>
-              `
-            )
-            .join('');
+              `;
+            })
+            .join("");
 
-    let eventEditorHtml = '';
+    let eventEditorHtml = "";
     if (selEvent) {
-      if (selEvent.type === 'bpm_change') {
+      if (selEvent.type === "bpm_change") {
         eventEditorHtml = `
           <div class="editor-row">
             <div class="editor-field">
@@ -616,7 +647,7 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
           </div>
           <button class="editor-btn-sm danger" id="ev-delete">Delete Event</button>
         `;
-      } else {
+      } else if (selEvent.type === "screen_flash") {
         eventEditorHtml = `
           <div class="editor-row">
             <div class="editor-field">
@@ -640,6 +671,82 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
           </div>
           <button class="editor-btn-sm danger" id="ev-delete">Delete Event</button>
         `;
+      } else if (selEvent.type === "particle_effect") {
+        eventEditorHtml = `
+          <div class="editor-row">
+            <div class="editor-field">
+              <label>Time (ms)</label>
+              <input type="number" id="ev-time" step="10" value="${selEvent.timeMs}" />
+            </div>
+            <div class="editor-field">
+              <label>Pattern</label>
+              <select id="ev-p-kind">
+                <option value="burst_sides" ${selEvent.kind === "burst_sides" ? "selected" : ""}>BURST FROM SIDES</option>
+                <option value="float_bottom" ${selEvent.kind === "float_bottom" ? "selected" : ""}>FLOAT FROM BOTTOM (BEAT PULSE)</option>
+              </select>
+            </div>
+          </div>
+          <div class="editor-row">
+            <div class="editor-field">
+              <label>Count (${selEvent.count})</label>
+              <input type="range" id="ev-p-count" min="8" max="96" value="${selEvent.count}" />
+            </div>
+            <div class="editor-field">
+              <label>Size (${selEvent.size}px)</label>
+              <input type="range" id="ev-p-size" min="12" max="80" value="${selEvent.size}" />
+            </div>
+          </div>
+          <div class="editor-row">
+            <div class="editor-field">
+              <label>Drift Speed (${selEvent.speed.toFixed(1)})</label>
+              <input type="range" id="ev-p-speed" min="1" max="8" step="0.5" value="${selEvent.speed}" />
+            </div>
+            <div class="editor-field">
+              <label>Fade Duration (${selEvent.fadeDurationMs}ms)</label>
+              <input type="range" id="ev-p-fade" min="200" max="2000" step="100" value="${selEvent.fadeDurationMs}" />
+            </div>
+          </div>
+          <div class="editor-row">
+            <div class="editor-field">
+              <label>Color</label>
+              <input type="color" id="ev-p-color" value="${selEvent.color || "#ffea00"}" />
+            </div>
+          </div>
+          <button class="editor-btn-sm danger" id="ev-delete">Delete Event</button>
+        `;
+      } else if (selEvent.type === "camera_zoom") {
+        eventEditorHtml = `
+          <div class="editor-row">
+            <div class="editor-field">
+              <label>Time (ms)</label>
+              <input type="number" id="ev-time" step="10" value="${selEvent.timeMs}" />
+            </div>
+            <div class="editor-field">
+              <label>Action</label>
+              <select id="ev-z-end">
+                <option value="0" ${!selEvent.isEnd ? "selected" : ""}>START ZOOM BOP</option>
+                <option value="1" ${selEvent.isEnd ? "selected" : ""}>END ZOOM (STOP)</option>
+              </select>
+            </div>
+          </div>
+          ${
+            !selEvent.isEnd
+              ? `
+                <div class="editor-row">
+                  <div class="editor-field">
+                    <label>Zoom Strength (${selEvent.strength.toFixed(2)}x)</label>
+                    <input type="range" id="ev-z-strength" min="1.05" max="1.35" step="0.02" value="${selEvent.strength}" />
+                  </div>
+                </div>
+                <div class="editor-row" style="justify-content:space-between">
+                  <span style="font-size:11px;color:var(--text-dim)">PULSE ON BEAT</span>
+                  <input type="checkbox" id="ev-z-bop" ${selEvent.bopOnBeat ? "checked" : ""} style="flex:0" />
+                </div>
+              `
+              : ""
+          }
+          <button class="editor-btn-sm danger" id="ev-delete">Delete Event</button>
+        `;
       }
     }
 
@@ -650,11 +757,11 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
           <div class="editor-field">
             <label>Beat Snap</label>
             <select id="ed-snap">
-              <option value="0" ${ed.snapDivision === 0 ? 'selected' : ''}>FREE (OFF)</option>
-              <option value="4" ${ed.snapDivision === 4 ? 'selected' : ''}>1/4 BEAT</option>
-              <option value="8" ${ed.snapDivision === 8 ? 'selected' : ''}>1/8 BEAT</option>
-              <option value="16" ${ed.snapDivision === 16 ? 'selected' : ''}>1/16 BEAT</option>
-              <option value="32" ${ed.snapDivision === 32 ? 'selected' : ''}>1/32 BEAT</option>
+              <option value="0" ${ed.snapDivision === 0 ? "selected" : ""}>FREE (OFF)</option>
+              <option value="4" ${ed.snapDivision === 4 ? "selected" : ""}>1/4 BEAT</option>
+              <option value="8" ${ed.snapDivision === 8 ? "selected" : ""}>1/8 BEAT</option>
+              <option value="16" ${ed.snapDivision === 16 ? "selected" : ""}>1/16 BEAT</option>
+              <option value="32" ${ed.snapDivision === 32 ? "selected" : ""}>1/32 BEAT</option>
             </select>
           </div>
           <div class="editor-field">
@@ -664,10 +771,10 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
         </div>
         <div class="editor-row" style="justify-content:space-between">
           <span style="font-size:11px;color:var(--text-dim)">QUANTIZE LIVE RECORDING</span>
-          <input type="checkbox" id="ed-quant-rec" ${quantizeRecord ? 'checked' : ''} style="flex:0" />
+          <input type="checkbox" id="ed-quant-rec" ${quantizeRecord ? "checked" : ""} style="flex:0" />
         </div>
         <div class="editor-status mono">
-          STARTPOS: ${formatDuration(ed.startPosMs)} | ENDPOS: ${ed.endPosMs !== null ? formatDuration(ed.endPosMs) : 'FULL'}
+          STARTPOS: ${formatDuration(ed.startPosMs)} | ENDPOS: ${ed.endPosMs !== null ? formatDuration(ed.endPosMs) : "FULL"}
         </div>
       </div>
 
@@ -677,18 +784,22 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
         <div class="editor-field">
           <label>Shift Step (Pixels)</label>
           <div class="editor-row">
-            <button class="editor-btn-sm ${ed.nudgeStep === 1 ? 'active' : ''}" data-nudge="1">1</button>
-            <button class="editor-btn-sm ${ed.nudgeStep === 0.5 ? 'active' : ''}" data-nudge="0.5">0.5</button>
-            <button class="editor-btn-sm ${ed.nudgeStep === 0.1 ? 'active' : ''}" data-nudge="0.1">0.1</button>
+            <button class="editor-btn-sm ${ed.nudgeStep === 1 ? "active" : ""}" data-nudge="1">1</button>
+            <button class="editor-btn-sm ${ed.nudgeStep === 0.5 ? "active" : ""}" data-nudge="0.5">0.5</button>
+            <button class="editor-btn-sm ${ed.nudgeStep === 0.1 ? "active" : ""}" data-nudge="0.1">0.1</button>
           </div>
         </div>
         <div class="editor-row">
-          <button class="editor-btn-sm" id="btn-nudge-up" ${selNotes.length === 0 ? 'disabled' : ''}>Shift - [ [ ]</button>
-          <button class="editor-btn-sm" id="btn-nudge-down" ${selNotes.length === 0 ? 'disabled' : ''}>Shift + [ ] ]</button>
+          <button class="editor-btn-sm" id="btn-nudge-up" ${selNotes.length === 0 ? "disabled" : ""}>Shift - [ [ ]</button>
+          <button class="editor-btn-sm" id="btn-nudge-down" ${selNotes.length === 0 ? "disabled" : ""}>Shift + [ ] ]</button>
         </div>
         <div class="editor-row">
-          <button class="editor-btn-sm" id="btn-hold-dec" ${selNotes.length === 0 ? 'disabled' : ''}>Hold - [Q]</button>
-          <button class="editor-btn-sm" id="btn-hold-inc" ${selNotes.length === 0 ? 'disabled' : ''}>Hold + [E]</button>
+          <button class="editor-btn-sm" id="btn-hold-dec" ${selNotes.length === 0 ? "disabled" : ""}>Hold - [Q]</button>
+          <button class="editor-btn-sm" id="btn-hold-inc" ${selNotes.length === 0 ? "disabled" : ""}>Hold + [E]</button>
+        </div>
+        <div class="editor-row">
+          <button class="editor-btn-sm" id="btn-copy-notes" ${selNotes.length === 0 ? "disabled" : ""}>Copy [Ctrl+C]</button>
+          <button class="editor-btn-sm" id="btn-paste-notes" ${copiedNotesClipboard.length === 0 ? "disabled" : ""}>Paste [Ctrl+V]</button>
         </div>
         ${
           singleNote
@@ -704,124 +815,278 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
                 </div>
               </div>
             `
-            : ''
+            : ""
         }
-        <button class="editor-btn-sm danger" id="btn-del-note" ${selNotes.length === 0 ? 'disabled' : ''}>
-          Delete Selected [DEL]
-        </button>
+        <div class="editor-row">
+          <button class="editor-btn-sm danger" id="btn-del-note" ${selNotes.length === 0 ? "disabled" : ""}>Delete [DEL]</button>
+          <button class="editor-btn-sm danger" id="btn-wipe-all-notes" ${song.chart.notes.length === 0 ? "disabled" : ""}>Delete All Notes</button>
+        </div>
       </div>
 
       <div class="editor-panel">
         <div class="editor-panel-title">Timeline Events</div>
         <div class="editor-row">
-          <button class="editor-btn-sm" id="btn-add-bpm">+ BPM Change</button>
-          <button class="editor-btn-sm" id="btn-add-flash">+ Screen Flash</button>
+          <button class="editor-btn-sm" id="btn-add-bpm">+ BPM</button>
+          <button class="editor-btn-sm" id="btn-add-flash">+ Flash</button>
+          <button class="editor-btn-sm" id="btn-add-particles">+ Particles</button>
+          <button class="editor-btn-sm" id="btn-add-zoom">+ Zoom Bop</button>
         </div>
         <div class="event-list">${eventListHtml}</div>
         ${eventEditorHtml}
       </div>
     `;
 
-    rightPanel.querySelector<HTMLSelectElement>('#ed-snap')?.addEventListener('change', (e) => {
-      ed.snapDivision = Number((e.target as HTMLSelectElement).value) as EditorState['snapDivision'];
+    rightPanel.querySelector<HTMLSelectElement>("#ed-snap")?.addEventListener("change", (e) => {
+      ed.snapDivision = Number((e.target as HTMLSelectElement).value) as EditorState["snapDivision"];
+      scheduleAutoSave();
     });
-    rightPanel.querySelector<HTMLInputElement>('#ed-zoom')?.addEventListener('input', (e) => {
+    rightPanel.querySelector<HTMLInputElement>("#ed-zoom")?.addEventListener("input", (e) => {
       ed.zoom = Number((e.target as HTMLInputElement).value) || 1;
       renderRightPanel();
     });
-    rightPanel.querySelector<HTMLInputElement>('#ed-quant-rec')?.addEventListener('change', (e) => {
+    rightPanel.querySelector<HTMLInputElement>("#ed-quant-rec")?.addEventListener("change", (e) => {
       quantizeRecord = (e.target as HTMLInputElement).checked;
     });
 
-    rightPanel.querySelectorAll<HTMLButtonElement>('[data-nudge]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+    rightPanel.querySelectorAll<HTMLButtonElement>("[data-nudge]").forEach((btn) => {
+      btn.addEventListener("click", () => {
         ed.nudgeStep = Number(btn.dataset.nudge) as 1 | 0.5 | 0.1;
         renderRightPanel();
       });
     });
 
-    rightPanel.querySelector('#btn-nudge-up')?.addEventListener('click', () => nudgeSelectedNotes(-1));
-    rightPanel.querySelector('#btn-nudge-down')?.addEventListener('click', () => nudgeSelectedNotes(1));
-    rightPanel.querySelector('#btn-hold-dec')?.addEventListener('click', () => adjustSelectedHold(-1));
-    rightPanel.querySelector('#btn-hold-inc')?.addEventListener('click', () => adjustSelectedHold(1));
-    rightPanel.querySelector('#btn-del-note')?.addEventListener('click', () => deleteSelectedNotes());
+    rightPanel.querySelector("#btn-nudge-up")?.addEventListener("click", () => nudgeSelectedNotes(-1));
+    rightPanel.querySelector("#btn-nudge-down")?.addEventListener("click", () => nudgeSelectedNotes(1));
+    rightPanel.querySelector("#btn-hold-dec")?.addEventListener("click", () => adjustSelectedHold(-1));
+    rightPanel.querySelector("#btn-hold-inc")?.addEventListener("click", () => adjustSelectedHold(1));
 
-    if (singleNote) {
-      rightPanel.querySelector<HTMLInputElement>('#sel-note-time')?.addEventListener('change', (e) => {
-        singleNote.timeMs = Math.max(0, Number((e.target as HTMLInputElement).value) || 0);
-        sortChart();
-      });
-      rightPanel.querySelector<HTMLInputElement>('#sel-note-hold')?.addEventListener('change', (e) => {
-        singleNote.holdMs = Math.max(0, Number((e.target as HTMLInputElement).value) || 0);
-      });
-    }
-
-    rightPanel.querySelector('#btn-add-bpm')?.addEventListener('click', () => {
-      const t = Math.max(0, Math.round(clock.getTimeMs()));
-      const ev: ChartEvent = { id: generateId(), timeMs: t, type: 'bpm_change', bpm: song.chart.bpm };
-      song.chart.events.push(ev);
-      sortChart();
-      selectedEventId = ev.id;
-      selectedNoteIds.clear();
+    rightPanel.querySelector("#btn-copy-notes")?.addEventListener("click", () => {
+      const sel = song.chart.notes.filter((n) => selectedNoteIds.has(n.id));
+      if (sel.length === 0) return;
+      const baseTime = sel.reduce((min, n) => Math.min(min, n.timeMs), sel[0].timeMs);
+      copiedNotesClipboard = sel.map((n) => ({ ...n, timeMs: n.timeMs - baseTime }));
+      setStatus(`COPIED ${sel.length} NOTE(S). MOVE PLAYHEAD AND PRESS CTRL+V TO PASTE.`);
       renderRightPanel();
     });
 
-    rightPanel.querySelector('#btn-add-flash')?.addEventListener('click', () => {
+    rightPanel.querySelector("#btn-paste-notes")?.addEventListener("click", () => {
+      if (copiedNotesClipboard.length === 0) return;
+      const pasteAt = Math.max(0, Math.round(clock.getTimeMs()));
+      selectedNoteIds.clear();
+      for (const item of copiedNotesClipboard) {
+        const n: ChartNote = {
+          id: generateId(),
+          timeMs: Math.round((pasteAt + item.timeMs) * 10) / 10,
+          lane: item.lane,
+          holdMs: item.holdMs
+        };
+        song.chart.notes.push(n);
+        selectedNoteIds.add(n.id);
+      }
+      sortChart();
+      scheduleAutoSave();
+      renderRightPanel();
+      setStatus(`PASTED ${copiedNotesClipboard.length} NOTE(S) AT ${formatDuration(pasteAt)}.`);
+    });
+
+    rightPanel.querySelector("#btn-del-note")?.addEventListener("click", () => deleteSelectedNotes());
+
+    rightPanel.querySelector("#btn-wipe-all-notes")?.addEventListener("click", () => {
+      const confirmWord = window.prompt(`DANGER: Type DELETE to permanently remove all ${song.chart.notes.length} notes:`);
+      if (confirmWord === "DELETE") {
+        song.chart.notes = [];
+        selectedNoteIds.clear();
+        sortChart();
+        scheduleAutoSave();
+        renderRightPanel();
+        setStatus("WIPED ALL NOTES FROM CHART.");
+      }
+    });
+
+    if (singleNote) {
+      rightPanel.querySelector<HTMLInputElement>("#sel-note-time")?.addEventListener("change", (e) => {
+        singleNote.timeMs = Math.max(0, Number((e.target as HTMLInputElement).value) || 0);
+        sortChart();
+        scheduleAutoSave();
+      });
+      rightPanel.querySelector<HTMLInputElement>("#sel-note-hold")?.addEventListener("change", (e) => {
+        singleNote.holdMs = Math.max(0, Number((e.target as HTMLInputElement).value) || 0);
+        scheduleAutoSave();
+      });
+    }
+
+    rightPanel.querySelector("#btn-add-bpm")?.addEventListener("click", () => {
+      const t = Math.max(0, Math.round(clock.getTimeMs()));
+      const ev: ChartEvent = { id: generateId(), timeMs: t, type: "bpm_change", bpm: song.chart.bpm };
+      song.chart.events.push(ev);
+      sortChart();
+      scheduleAutoSave();
+      selectedEventId = ev.id;
+      selectedNoteIds.clear();
+      renderRightPanel();
+      renderMarkerPins();
+    });
+
+    rightPanel.querySelector("#btn-add-flash")?.addEventListener("click", () => {
       const t = Math.max(0, Math.round(clock.getTimeMs()));
       const ev: ChartEvent = {
         id: generateId(),
         timeMs: t,
-        type: 'screen_flash',
-        color: '#ffffff',
+        type: "screen_flash",
+        color: "#ffffff",
         opacity: 0.7,
         durationMs: 300
       };
       song.chart.events.push(ev);
       sortChart();
       updateVisualFlags();
+      scheduleAutoSave();
       selectedEventId = ev.id;
       selectedNoteIds.clear();
       renderRightPanel();
+      renderMarkerPins();
     });
 
-    rightPanel.querySelectorAll<HTMLDivElement>('[data-ev]').forEach((row) => {
-      row.addEventListener('click', () => {
+    rightPanel.querySelector("#btn-add-particles")?.addEventListener("click", () => {
+      const t = Math.max(0, Math.round(clock.getTimeMs()));
+      const ev: ChartEvent = {
+        id: generateId(),
+        timeMs: t,
+        type: "particle_effect",
+        kind: "burst_sides",
+        durationMs: 2400,
+        count: 36,
+        size: 32,
+        speed: 3.2,
+        spinSpeed: 2.5,
+        fadeDurationMs: 900,
+        color: "#ffea00"
+      };
+      song.chart.events.push(ev);
+      sortChart();
+      updateVisualFlags();
+      scheduleAutoSave();
+      selectedEventId = ev.id;
+      selectedNoteIds.clear();
+      renderRightPanel();
+      renderMarkerPins();
+    });
+
+    rightPanel.querySelector("#btn-add-zoom")?.addEventListener("click", () => {
+      const t = Math.max(0, Math.round(clock.getTimeMs()));
+      const ev: ChartEvent = {
+        id: generateId(),
+        timeMs: t,
+        type: "camera_zoom",
+        isEnd: false,
+        strength: 1.18,
+        bopOnBeat: true,
+        durationMs: 3500
+      };
+      song.chart.events.push(ev);
+      sortChart();
+      scheduleAutoSave();
+      selectedEventId = ev.id;
+      selectedNoteIds.clear();
+      renderRightPanel();
+      renderMarkerPins();
+    });
+
+    rightPanel.querySelectorAll<HTMLDivElement>("[data-ev]").forEach((row) => {
+      row.addEventListener("click", () => {
         selectedEventId = row.dataset.ev ?? null;
         selectedNoteIds.clear();
         const found = song.chart.events.find((e) => e.id === selectedEventId);
         if (found) clock.seek(found.timeMs);
         renderRightPanel();
+        renderMarkerPins();
       });
     });
 
     if (selEvent) {
-      rightPanel.querySelector<HTMLInputElement>('#ev-time')?.addEventListener('change', (e) => {
-        selEvent.timeMs = Math.max(0, Number((e.target as HTMLInputElement).value) || 0);
+      const activeEv = selEvent;
+      rightPanel.querySelector<HTMLInputElement>("#ev-time")?.addEventListener("change", (e) => {
+        activeEv.timeMs = Math.max(0, Number((e.target as HTMLInputElement).value) || 0);
         sortChart();
+        scheduleAutoSave();
         renderRightPanel();
+        renderMarkerPins();
       });
-      if (selEvent.type === 'bpm_change') {
-        rightPanel.querySelector<HTMLInputElement>('#ev-bpm')?.addEventListener('change', (e) => {
-          selEvent.bpm = Math.max(20, Number((e.target as HTMLInputElement).value) || 120);
+
+      if (activeEv.type === "bpm_change") {
+        rightPanel.querySelector<HTMLInputElement>("#ev-bpm")?.addEventListener("change", (e) => {
+          activeEv.bpm = Math.max(20, Number((e.target as HTMLInputElement).value) || 120);
+          scheduleAutoSave();
           renderRightPanel();
         });
-      } else {
-        rightPanel.querySelector<HTMLInputElement>('#ev-dur')?.addEventListener('change', (e) => {
-          selEvent.durationMs = Math.max(50, Number((e.target as HTMLInputElement).value) || 300);
+      } else if (activeEv.type === "screen_flash") {
+        rightPanel.querySelector<HTMLInputElement>("#ev-dur")?.addEventListener("change", (e) => {
+          activeEv.durationMs = Math.max(50, Number((e.target as HTMLInputElement).value) || 300);
+          scheduleAutoSave();
           renderRightPanel();
         });
-        rightPanel.querySelector<HTMLInputElement>('#ev-color')?.addEventListener('change', (e) => {
-          selEvent.color = (e.target as HTMLInputElement).value;
+        rightPanel.querySelector<HTMLInputElement>("#ev-color")?.addEventListener("change", (e) => {
+          activeEv.color = (e.target as HTMLInputElement).value;
+          scheduleAutoSave();
         });
-        rightPanel.querySelector<HTMLInputElement>('#ev-opacity')?.addEventListener('change', (e) => {
-          selEvent.opacity = Math.max(0.05, Math.min(1, Number((e.target as HTMLInputElement).value) || 0.7));
+        rightPanel.querySelector<HTMLInputElement>("#ev-opacity")?.addEventListener("change", (e) => {
+          activeEv.opacity = Math.max(0.05, Math.min(1, Number((e.target as HTMLInputElement).value) || 0.7));
+          scheduleAutoSave();
+        });
+      } else if (activeEv.type === "particle_effect") {
+        rightPanel.querySelector<HTMLSelectElement>("#ev-p-kind")?.addEventListener("change", (e) => {
+          activeEv.kind = (e.target as HTMLSelectElement).value as any;
+          scheduleAutoSave();
+        });
+        rightPanel.querySelector<HTMLInputElement>("#ev-p-count")?.addEventListener("input", (e) => {
+          activeEv.count = Number((e.target as HTMLInputElement).value);
+          scheduleAutoSave();
+          renderRightPanel();
+        });
+        rightPanel.querySelector<HTMLInputElement>("#ev-p-size")?.addEventListener("input", (e) => {
+          activeEv.size = Number((e.target as HTMLInputElement).value);
+          scheduleAutoSave();
+          renderRightPanel();
+        });
+        rightPanel.querySelector<HTMLInputElement>("#ev-p-speed")?.addEventListener("input", (e) => {
+          activeEv.speed = Number((e.target as HTMLInputElement).value);
+          scheduleAutoSave();
+          renderRightPanel();
+        });
+        rightPanel.querySelector<HTMLInputElement>("#ev-p-fade")?.addEventListener("input", (e) => {
+          activeEv.fadeDurationMs = Number((e.target as HTMLInputElement).value);
+          scheduleAutoSave();
+          renderRightPanel();
+        });
+        rightPanel.querySelector<HTMLInputElement>("#ev-p-color")?.addEventListener("change", (e) => {
+          activeEv.color = (e.target as HTMLInputElement).value;
+          scheduleAutoSave();
+        });
+      } else if (activeEv.type === "camera_zoom") {
+        rightPanel.querySelector<HTMLSelectElement>("#ev-z-end")?.addEventListener("change", (e) => {
+          activeEv.isEnd = (e.target as HTMLSelectElement).value === "1";
+          scheduleAutoSave();
+          renderRightPanel();
+          renderMarkerPins();
+        });
+        rightPanel.querySelector<HTMLInputElement>("#ev-z-strength")?.addEventListener("input", (e) => {
+          activeEv.strength = Number((e.target as HTMLInputElement).value);
+          scheduleAutoSave();
+          renderRightPanel();
+        });
+        rightPanel.querySelector<HTMLInputElement>("#ev-z-bop")?.addEventListener("change", (e) => {
+          activeEv.bopOnBeat = (e.target as HTMLInputElement).checked;
+          scheduleAutoSave();
         });
       }
-      rightPanel.querySelector('#ev-delete')?.addEventListener('click', () => {
-        song.chart.events = song.chart.events.filter((e) => e.id !== selEvent.id);
+
+      rightPanel.querySelector("#ev-delete")?.addEventListener("click", () => {
+        song.chart.events = song.chart.events.filter((e) => e.id !== activeEv.id);
         selectedEventId = null;
         updateVisualFlags();
+        scheduleAutoSave();
         renderRightPanel();
+        renderMarkerPins();
       });
     }
   }
@@ -881,6 +1146,12 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
   // Topbar & Bottombar handlers
   container.querySelector('#ed-back')?.addEventListener('click', () => cb.onNavigate('freeplay'));
   container.querySelector('#ed-save')?.addEventListener('click', () => void saveCurrentProject());
+  container.querySelector('#ed-publish')?.addEventListener('click', async () => {
+    if (recording) stopRecording();
+    clock.pause();
+    const ok = await saveCurrentProject();
+    if (ok) openPublishModal(song);
+  });
   container.querySelector('#ed-export')?.addEventListener('click', async () => {
     if (recording) stopRecording();
     clock.pause();
@@ -995,6 +1266,39 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
       return;
     }
 
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyC") {
+      const sel = song.chart.notes.filter((n) => selectedNoteIds.has(n.id));
+      if (sel.length > 0) {
+        e.preventDefault();
+        const baseTime = sel.reduce((min, n) => Math.min(min, n.timeMs), sel[0].timeMs);
+        copiedNotesClipboard = sel.map((n) => ({ ...n, timeMs: n.timeMs - baseTime }));
+        setStatus(`COPIED ${sel.length} NOTE(S).`);
+        renderRightPanel();
+      }
+      return;
+    } else if ((e.ctrlKey || e.metaKey) && e.code === "KeyV") {
+      if (copiedNotesClipboard.length > 0) {
+        e.preventDefault();
+        const pasteAt = Math.max(0, Math.round(clock.getTimeMs()));
+        selectedNoteIds.clear();
+        for (const item of copiedNotesClipboard) {
+          const n: ChartNote = {
+            id: generateId(),
+            timeMs: Math.round((pasteAt + item.timeMs) * 10) / 10,
+            lane: item.lane,
+            holdMs: item.holdMs
+          };
+          song.chart.notes.push(n);
+          selectedNoteIds.add(n.id);
+        }
+        sortChart();
+        scheduleAutoSave();
+        renderRightPanel();
+        setStatus(`PASTED ${copiedNotesClipboard.length} NOTE(S).`);
+      }
+      return;
+    }
+
     if (e.code === 'Space') {
       e.preventDefault();
       if (clock.getPlaying()) clock.pause();
@@ -1043,6 +1347,72 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
   window.addEventListener('beforeunload', onBeforeUnload);
 
   // Editor update loop (video sync, scrubber, live hold grow, playback hitsounds)
+  function renderMarkerPins() {
+    const pinsContainer = container.querySelector('#ed-marker-pins');
+    if (!pinsContainer) return;
+    const dur = Math.max(1000, song.manifest.durationMs);
+    const ed = getEditorState();
+
+    interface PinItem {
+      timeMs: number;
+      label: string;
+      cls: string;
+      evId?: string;
+    }
+
+    const items: PinItem[] = [];
+    if (ed.startPosMs > 0) items.push({ timeMs: ed.startPosMs, label: "STARTPOS", cls: "startpos" });
+    if (ed.endPosMs !== null) items.push({ timeMs: ed.endPosMs, label: "ENDPOS", cls: "endpos" });
+
+    for (const ev of song.chart.events) {
+      if (ev.type === "particle_effect") {
+        items.push({ timeMs: ev.timeMs, label: "PARTICLES", cls: "particles", evId: ev.id });
+      } else if (ev.type === "camera_zoom") {
+        items.push({ timeMs: ev.timeMs, label: ev.isEnd ? "END ZOOM" : "ZOOM BOP", cls: "zoom", evId: ev.id });
+      } else if (ev.type === "bpm_change") {
+        items.push({ timeMs: ev.timeMs, label: `BPM ${ev.bpm}`, cls: "bpm", evId: ev.id });
+      } else if (ev.type === "screen_flash") {
+        items.push({ timeMs: ev.timeMs, label: "FLASH", cls: "flash", evId: ev.id });
+      }
+    }
+
+    pinsContainer.innerHTML = items
+      .map((p) => {
+        const pct = Math.max(0, Math.min(100, (p.timeMs / dur) * 100));
+        const isSel = p.evId && p.evId === selectedEventId;
+        return `
+          <div class="marker-pin ${p.cls} ${isSel ? "selected" : ""}" style="left:${pct.toFixed(2)}%" data-pintime="${p.timeMs}" ${p.evId ? `data-pinev="${p.evId}"` : ""}>
+            <div class="marker-pin-flag">${escapeHtml(p.label)}</div>
+            <div class="marker-pin-line"></div>
+          </div>
+        `;
+      })
+      .join("");
+
+    pinsContainer.querySelectorAll<HTMLDivElement>("[data-pintime]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const t = Number(el.dataset.pintime);
+        clock.seek(t);
+        prevPlaybackMs = t;
+        const evId = el.dataset.pinev;
+        if (evId) {
+          selectedEventId = evId;
+          selectedNoteIds.clear();
+          renderRightPanel();
+        }
+      });
+    });
+  }
+
+  container.querySelector("#ed-marker-track")?.addEventListener("click", (e) => {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, ((e as MouseEvent).clientX - rect.left) / rect.width));
+    const targetMs = pct * Math.max(1000, song.manifest.durationMs);
+    clock.seek(targetMs);
+    prevPlaybackMs = targetMs;
+  });
+
   const tick = () => {
     if (destroyed) return;
     rafId = requestAnimationFrame(tick);
@@ -1076,6 +1446,11 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
     }
 
     scrubberEl.value = String(Math.round(nowMs));
+    const progPct = Math.max(0, Math.min(100, (nowMs / Math.max(1000, song.manifest.durationMs)) * 100));
+    const progEl = container.querySelector<HTMLDivElement>("#ed-marker-prog");
+    const playheadEl = container.querySelector<HTMLDivElement>("#ed-marker-playhead");
+    if (progEl) progEl.style.width = `${progPct}%`;
+    if (playheadEl) playheadEl.style.left = `${progPct}%`;
     const secStr = ((nowMs % 60000) / 1000).toFixed(2).padStart(5, '0');
     const minStr = Math.floor(nowMs / 60000);
     timeReadoutEl.textContent = `${minStr}:${secStr} / ${formatDuration(song.manifest.durationMs)}`;
@@ -1092,6 +1467,7 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
     }
     renderLeftPanel();
     renderRightPanel();
+    renderMarkerPins();
     if (song.audioBlob || song.videoBlob) {
       await reloadMedia();
     }

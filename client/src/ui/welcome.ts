@@ -29,6 +29,10 @@ export function renderWelcomeScreen(
             <span>Song Library</span>
             <span class="mono">[ENTER]</span>
           </button>
+          <button data-go="community">
+            <span>Community Hub</span>
+            <span class="mono">[H]</span>
+          </button>
           <button data-go="editor">
             <span>Track Editor</span>
             <span class="mono">[E]</span>
@@ -74,6 +78,9 @@ export function renderWelcomeScreen(
     } else if (e.key === 'i' || e.key === 'I') {
       e.preventDefault();
       cb.onImport();
+    } else if (e.key === 'h' || e.key === 'H') {
+      e.preventDefault();
+      cb.onNavigate('community' as any);
     } else if (e.key === 'm' || e.key === 'M') {
       e.preventDefault();
       cb.onNavigate('multiplayer');

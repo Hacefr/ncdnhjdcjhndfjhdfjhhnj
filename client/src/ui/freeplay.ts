@@ -1,3 +1,4 @@
+import { MediaClock } from '../audio/mediaClock';
 import { deleteSong, listScores, listSongs } from '../storage/db';
 import { getSongVisualConsent, loadModifiers, saveModifiers } from '../storage/settings';
 import type {
@@ -28,6 +29,10 @@ export function renderFreeplayScreen(
   let selectedIndex = 0;
   const objectUrls: string[] = [];
 
+  const previewClock = new MediaClock();
+  let previewTimer: number | null = null;
+  let currentPreviewSongId: string | null = null;
+
   function revokeUrls() {
     while (objectUrls.length > 0) {
       const u = objectUrls.pop();
@@ -55,6 +60,33 @@ export function renderFreeplayScreen(
     return [...base, ...Array.from(custom)];
   }
 
+  function triggerSongPreviewAudio(song: StoredSong | null) {
+    if (previewTimer !== null) {
+      window.clearTimeout(previewTimer);
+      previewTimer = null;
+    }
+    if (!song || song.id === currentPreviewSongId) return;
+
+    previewClock.pause();
+    currentPreviewSongId = song.id;
+
+    if (!song.audioBlob && !song.videoBlob) return;
+
+    previewTimer = window.setTimeout(async () => {
+      try {
+        await previewClock.load({
+          audioBlob: song.audioBlob,
+          videoBlob: song.videoBlob,
+          playbackRate: 1.0
+        });
+        const startMs = song.manifest.previewStartMs || song.manifest.trimStartMs || 0;
+        await previewClock.play(startMs);
+      } catch {
+        // ignore preview playback errors
+      }
+    }, 280);
+  }
+
   function render() {
     revokeUrls();
     const filtered = getFilteredSongs();
@@ -63,6 +95,8 @@ export function renderFreeplayScreen(
     }
     const selected = filtered[selectedIndex] ?? null;
     const scoreRec = selected ? scores[selected.id] : undefined;
+
+    triggerSongPreviewAudio(selected);
 
     const categoriesHtml = getCategories()
       .map(
@@ -96,7 +130,7 @@ export function renderFreeplayScreen(
           <div class="showcase-actions">
             <button class="primary" id="btn-empty-editor">Create New Chart</button>
             <button id="btn-empty-import">Import .FSI / .FSIP</button>
-            <button id="btn-empty-multiplayer">Join 1v1 Lobby</button>
+            <button id="btn-empty-multiplayer">Join PvP Lobby</button>
           </div>
         </div>
       `;
@@ -112,6 +146,13 @@ export function renderFreeplayScreen(
         .map((song, idx) => {
           const rec = scores[song.id];
           const grade = rec ? rec.bestGrade : '-';
+          const badgeHtml =
+            rec?.comboBadge === 'PFC'
+              ? '<span class="badge-pfc">PFC</span>'
+              : rec?.comboBadge === 'FC'
+                ? '<span class="badge-fc">FC</span>'
+                : '';
+
           const allowCardIcon =
             !cb.settings.safeStreamerMode &&
             (cb.settings.enableCustomPortraits ||
@@ -131,7 +172,10 @@ export function renderFreeplayScreen(
                 <div class="song-card-title">${escapeHtml(song.manifest.title)}</div>
                 <div class="song-card-sub">${escapeHtml(song.manifest.artist || 'Unknown Artist')} / ${escapeHtml(song.manifest.charter || 'Unknown Charter')}</div>
               </div>
-              <div class="song-card-grade mono">${escapeHtml(grade)}</div>
+              <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px">
+                <div class="song-card-grade mono">${escapeHtml(grade)}</div>
+                ${badgeHtml}
+              </div>
             </div>
           `;
         })
@@ -162,6 +206,7 @@ export function renderFreeplayScreen(
                 <div>ARTIST: ${escapeHtml(selected.manifest.artist || 'Unknown')}</div>
                 <div>CHARTER: ${escapeHtml(selected.manifest.charter || 'Unknown')}</div>
                 <div class="mono">BPM: ${selected.chart.bpm} | NOTES: ${selected.chart.notes.length} | LENGTH: ${formatDuration(selected.manifest.durationMs)}</div>
+                ${scoreRec?.maxCombo ? `<div class="mono" style="color:#ffea00">BEST COMBO: ${scoreRec.maxCombo}</div>` : ''}
               </div>
               <div class="showcase-tags">
                 ${selected.audioBlob ? '<span class="tag">AUDIO</span>' : ''}
@@ -170,6 +215,7 @@ export function renderFreeplayScreen(
                 ${selected.manifest.customVisuals.hasNoteSkin ? '<span class="tag">NOTE SKIN</span>' : ''}
                 ${selected.manifest.customVisuals.hasCharacter ? '<span class="tag">CHARACTER</span>' : ''}
                 ${selected.manifest.customVisuals.hasTrackBar ? '<span class="tag">TRACK BAR</span>' : ''}
+                ${selected.manifest.customVisuals.hasParticles ? '<span class="tag">PARTICLES</span>' : ''}
               </div>
 
               <div class="mod-strip">
@@ -221,16 +267,28 @@ export function renderFreeplayScreen(
             <span><span class="key-cap">TAB</span>Settings</span>
             <span><span class="key-cap">ESC</span>Back</span>
           </div>
-          <div style="display:flex;align-items:center;gap:12px"><button class="editor-btn-sm" id="btn-fp-import">Import .FSI / .FSIP</button><div class="mono">LOCAL LIBRARY: ${songs.length}</div></div>
+          <div style="display:flex;align-items:center;gap:12px">
+            <button class="editor-btn-sm" id="btn-fp-import">Import .FSI / .FSIP</button>
+            <div class="mono">LOCAL LIBRARY: ${songs.length}</div>
+          </div>
         </div>
       </div>
     `;
 
-    container.querySelector('#btn-back')?.addEventListener('click', () => cb.onNavigate('welcome'));
-    container.querySelector('#btn-empty-editor')?.addEventListener('click', () => cb.onNavigate('editor'));
+    container.querySelector('#btn-back')?.addEventListener('click', () => {
+      previewClock.dispose();
+      cb.onNavigate('welcome');
+    });
+    container.querySelector('#btn-empty-editor')?.addEventListener('click', () => {
+      previewClock.dispose();
+      cb.onNavigate('editor');
+    });
     container.querySelector('#btn-empty-import')?.addEventListener('click', () => cb.onImport());
     container.querySelector('#btn-fp-import')?.addEventListener('click', () => cb.onImport());
-    container.querySelector('#btn-empty-multiplayer')?.addEventListener('click', () => cb.onNavigate('multiplayer'));
+    container.querySelector('#btn-empty-multiplayer')?.addEventListener('click', () => {
+      previewClock.dispose();
+      cb.onNavigate('multiplayer');
+    });
 
     container.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -271,12 +329,15 @@ export function renderFreeplayScreen(
       });
 
       container.querySelector('#btn-play-song')?.addEventListener('click', () => {
+        previewClock.dispose();
         cb.onNavigate('play', selected.id);
       });
       container.querySelector('#btn-edit-song')?.addEventListener('click', () => {
+        previewClock.dispose();
         cb.onNavigate('editor', selected.id);
       });
       container.querySelector('#btn-delete-song')?.addEventListener('click', async () => {
+        previewClock.pause();
         await deleteSong(selected.id);
         await loadData();
       });
@@ -292,9 +353,11 @@ export function renderFreeplayScreen(
     const filtered = getFilteredSongs();
     if (e.key === 'Escape') {
       e.preventDefault();
+      previewClock.dispose();
       cb.onNavigate('welcome');
     } else if (e.key === 'Tab') {
       e.preventDefault();
+      previewClock.dispose();
       cb.onNavigate('settings');
     } else if (e.key === 'ArrowDown' && filtered.length > 0) {
       e.preventDefault();
@@ -306,9 +369,11 @@ export function renderFreeplayScreen(
       render();
     } else if (e.key === 'Enter' && filtered[selectedIndex]) {
       e.preventDefault();
+      previewClock.dispose();
       cb.onNavigate('play', filtered[selectedIndex].id);
     } else if ((e.key === 'e' || e.key === 'E') && filtered[selectedIndex]) {
       e.preventDefault();
+      previewClock.dispose();
       cb.onNavigate('editor', filtered[selectedIndex].id);
     }
   };
@@ -317,6 +382,8 @@ export function renderFreeplayScreen(
   void loadData();
 
   return () => {
+    if (previewTimer !== null) clearTimeout(previewTimer);
+    previewClock.dispose();
     window.removeEventListener('keydown', onKeyDown);
     revokeUrls();
   };

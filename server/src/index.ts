@@ -1,3 +1,15 @@
+import {
+  deleteCommunityTrack,
+  getCommunityTrack,
+  getTrackFilePath,
+  getUploadTargetFilePath,
+  listCommunityTracks,
+  publishTrack,
+  recordTrackDownload,
+  setTrackFeatured,
+  setTrackVerification,
+  type CommunityTrackRecord
+} from './community.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
@@ -32,6 +44,125 @@ import {
 const PORT = Number(process.env.PORT || 3001);
 const app = express();
 app.use(cors());
+app.use(express.json({ limit: '20mb' }));
+
+
+// --- COMMUNITY HUB ENDPOINTS (100% Free Storage & Catalog) ---
+const ADMIN_PASS = 'Readofredo2951';
+
+app.get('/api/community/tracks', (req, res) => {
+  const query = typeof req.query.q === 'string' ? req.query.q : undefined;
+  const verifiedOnly = req.query.verified === 'true';
+  const originalsOnly = req.query.originals === 'true';
+  const tracks = listCommunityTracks({ query, verifiedOnly, originalsOnly });
+  res.json({ ok: true, count: tracks.length, tracks });
+});
+
+app.get('/api/community/tracks/:id', (req, res) => {
+  const track = getCommunityTrack(req.params.id);
+  if (!track) return res.status(404).json({ error: 'Track not found' });
+  res.json({ ok: true, track });
+});
+
+// Upload/Publish .fsip package
+app.post('/api/community/upload/:id', (req, res) => {
+  const id = req.params.id;
+  const targetPath = getUploadTargetFilePath(id);
+  const writeStream = fs.createWriteStream(targetPath);
+  let totalBytes = 0;
+
+  req.on('data', (chunk: Buffer) => {
+    totalBytes += chunk.length;
+    if (totalBytes > 60 * 1024 * 1024) {
+      writeStream.destroy();
+      try { fs.unlinkSync(targetPath); } catch {}
+      res.status(413).json({ error: 'Package exceeds 60MB community upload limit' });
+      req.destroy();
+    }
+  });
+
+  req.pipe(writeStream);
+
+  writeStream.on('finish', () => {
+    res.json({ ok: true, fileSizeBytes: totalBytes });
+  });
+
+  writeStream.on('error', () => {
+    try { fs.unlinkSync(targetPath); } catch {}
+    res.status(500).json({ error: 'Failed to store community package' });
+  });
+});
+
+// Publish metadata to catalog
+app.post('/api/community/publish', (req, res) => {
+  const body = req.body as CommunityTrackRecord;
+  if (!body || !body.id || !body.title || !body.chartHash) {
+    return res.status(400).json({ error: 'Missing required track metadata' });
+  }
+
+  publishTrack({
+    ...body,
+    verified: false,
+    featured: false,
+    downloads: 0,
+    plays: 0,
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  });
+
+  res.json({ ok: true, id: body.id });
+});
+
+// 1-Click download .fsip package
+app.get('/api/community/download/:id', (req, res) => {
+  const track = getCommunityTrack(req.params.id);
+  const filePath = getTrackFilePath(req.params.id);
+  if (!track || !filePath) {
+    return res.status(404).json({ error: 'Track file not found' });
+  }
+
+  recordTrackDownload(track.id);
+  const filename = `${track.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.fsip`;
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  fs.createReadStream(filePath).pipe(res);
+});
+
+// Admin verification toggle (Password Protected)
+app.post('/api/community/admin/verify/:id', (req, res) => {
+  const auth = req.headers['x-admin-key'];
+  if (auth !== ADMIN_PASS) {
+    return res.status(403).json({ error: 'Unauthorized: invalid admin key' });
+  }
+
+  const verified = req.body?.verified !== false;
+  const result = setTrackVerification(req.params.id, verified);
+  if (!result.success) {
+    return res.status(400).json({ error: result.error });
+  }
+  res.json({ ok: true, verified });
+});
+
+// Admin feature toggle
+app.post('/api/community/admin/feature/:id', (req, res) => {
+  const auth = req.headers['x-admin-key'];
+  if (auth !== ADMIN_PASS) {
+    return res.status(403).json({ error: 'Unauthorized: invalid admin key' });
+  }
+  const featured = Boolean(req.body?.featured);
+  const ok = setTrackFeatured(req.params.id, featured);
+  res.json({ ok, featured });
+});
+
+// Admin delete
+app.delete('/api/community/admin/delete/:id', (req, res) => {
+  const auth = req.headers['x-admin-key'];
+  if (auth !== ADMIN_PASS) {
+    return res.status(403).json({ error: 'Unauthorized: invalid admin key' });
+  }
+  const ok = deleteCommunityTrack(req.params.id);
+  res.json({ ok });
+});
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, serverTime: Date.now() });

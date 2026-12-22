@@ -13,7 +13,11 @@ export const DEFAULT_SETTINGS: UserSettings = {
   audioOffsetMs: 0,
   hitsoundsEnabled: true,
   disableScreenFlashes: false,
+  disableParticles: false,
   safeStreamerMode: false,
+
+  noteColorMode: 'single_custom',
+  noteCustomColor: '#ffea00',
 
   enableCustomPortraits: false,
   enableCustomTrackBar: false,
