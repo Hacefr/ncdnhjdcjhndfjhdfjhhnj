@@ -137,15 +137,7 @@ export function renderSettingsScreen(
                 </div>
               </div>
 
-              <div class="setting-row">
-                <div>
-                  <div class="setting-label">Scroll Speed</div>
-                  <div class="setting-sub mono">${settings.scrollSpeed.toFixed(1)}x</div>
-                </div>
-                <div class="setting-control">
-                  <input id="set-scroll-speed" type="range" min="0.6" max="4.0" step="0.1" value="${settings.scrollSpeed}" />
-                </div>
-              </div>
+
 
               <div class="setting-row">
                 <div>
@@ -378,7 +370,7 @@ export function renderSettingsScreen(
       settings.scrollDirection = (e.target as HTMLSelectElement).value as 'upscroll' | 'downscroll';
       commit();
     });
-    bindRange('#set-scroll-speed', 'scrollSpeed');
+    
     bindRange('#set-bg-dim', 'backgroundDim');
 
     container.querySelector<HTMLInputElement>('#set-audio-offset')?.addEventListener('change', (e) => {

@@ -8,7 +8,6 @@ export const DEFAULT_SETTINGS: UserSettings = {
   keybinds: ['KeyD', 'KeyF', 'KeyJ', 'KeyK'],
   secondaryKeybinds: ['ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowRight'],
   scrollDirection: 'upscroll',
-  scrollSpeed: 1.8,
   backgroundDim: 0.5,
   audioOffsetMs: 0,
   hitsoundsEnabled: true,

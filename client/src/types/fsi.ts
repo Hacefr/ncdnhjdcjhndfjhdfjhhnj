@@ -40,6 +40,13 @@ export interface ParticleEffectEvent {
   useCustomImage?: boolean;
 }
 
+export interface SpeedChangeEvent {
+  id: string;
+  timeMs: number;
+  type: "speed_change";
+  speed: number; // 0.6 to 4.0
+}
+
 export interface CameraZoomEvent {
   id: string;
   timeMs: number;
@@ -54,11 +61,13 @@ export type ChartEvent =
   | BpmChangeEvent
   | ScreenFlashEvent
   | ParticleEffectEvent
-  | CameraZoomEvent;
+  | CameraZoomEvent
+  | SpeedChangeEvent;
 
 export interface ChartData {
   bpm: number;
   offsetMs: number;
+  scrollSpeed?: number;
   notes: ChartNote[];
   events: ChartEvent[];
 }
@@ -152,7 +161,6 @@ export interface UserSettings {
   keybinds: [string, string, string, string];
   secondaryKeybinds: [string, string, string, string];
   scrollDirection: 'upscroll' | 'downscroll';
-  scrollSpeed: number;
   backgroundDim: number;
   audioOffsetMs: number;
   hitsoundsEnabled: boolean;

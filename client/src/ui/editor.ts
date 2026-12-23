@@ -480,6 +480,10 @@ export function renderEditorScreen(
           </div>
         </div>
         <div class="editor-field">
+          <label>Base Scroll Speed (Arrow Velocity)</label>
+          <input type="number" id="in-base-speed" min="0.6" max="4.0" step="0.1" value="${song.chart.scrollSpeed || 1.8}" />
+        </div>
+        <div class="editor-field">
           <label>Original Song (YouTube Link Only)</label>
           <input type="url" id="in-yt" placeholder="https://www.youtube.com/watch?v=..." value="${escapeHtml(song.manifest.youtubeUrl)}" />
           ${ytError ? `<div class="editor-error">${escapeHtml(ytError)}</div>` : ''}
@@ -570,8 +574,12 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
     leftPanel.querySelector<HTMLInputElement>('#in-bpm')?.addEventListener('change', (e) => {
       song.chart.bpm = Math.max(20, Number((e.target as HTMLInputElement).value) || 120);
     });
-    leftPanel.querySelector<HTMLInputElement>('#in-offset')?.addEventListener('change', (e) => {
+    leftPanel.querySelector<HTMLInputElement>("#in-offset")?.addEventListener("change", (e) => {
       song.chart.offsetMs = Number((e.target as HTMLInputElement).value) || 0;
+    });
+    leftPanel.querySelector<HTMLInputElement>("#in-base-speed")?.addEventListener("change", (e) => {
+      song.chart.scrollSpeed = Math.max(0.6, Math.min(4.0, Number((e.target as HTMLInputElement).value) || 1.8));
+      scheduleAutoSave();
     });
     leftPanel.querySelector<HTMLInputElement>('#in-yt')?.addEventListener('change', (e) => {
       const raw = (e.target as HTMLInputElement).value;
@@ -687,7 +695,21 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
 
     let eventEditorHtml = "";
     if (selEvent) {
-      if (selEvent.type === "bpm_change") {
+      if (selEvent.type === "speed_change") {
+        eventEditorHtml = `
+          <div class="editor-row">
+            <div class="editor-field">
+              <label>Time (ms)</label>
+              <input type="number" id="ev-time" step="10" value="${selEvent.timeMs}" />
+            </div>
+            <div class="editor-field">
+              <label>New Speed (${selEvent.speed.toFixed(1)}x)</label>
+              <input type="range" id="ev-speed-val" min="0.6" max="4.0" step="0.1" value="${selEvent.speed}" />
+            </div>
+          </div>
+          <button class="editor-btn-sm danger" id="ev-delete">Delete Event</button>
+        `;
+      } else if (selEvent.type === "bpm_change") {
         eventEditorHtml = `
           <div class="editor-row">
             <div class="editor-field">
@@ -881,6 +903,7 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
         <div class="editor-panel-title">Timeline Events</div>
         <div class="editor-row">
           <button class="editor-btn-sm" id="btn-add-bpm">+ BPM</button>
+          <button class="editor-btn-sm" id="btn-add-speed">+ Speed</button>
           <button class="editor-btn-sm" id="btn-add-flash">+ Flash</button>
           <button class="editor-btn-sm" id="btn-add-particles">+ Particles</button>
           <button class="editor-btn-sm" id="btn-add-zoom">+ Zoom Bop</button>
@@ -1067,7 +1090,14 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
         renderMarkerPins();
       });
 
-      if (activeEv.type === "bpm_change") {
+      if (activeEv.type === "speed_change") {
+        rightPanel.querySelector<HTMLInputElement>("#ev-speed-val")?.addEventListener("input", (e) => {
+          activeEv.speed = Number((e.target as HTMLInputElement).value);
+          scheduleAutoSave();
+          renderRightPanel();
+          renderMarkerPins();
+        });
+      } else if (activeEv.type === "bpm_change") {
         rightPanel.querySelector<HTMLInputElement>("#ev-bpm")?.addEventListener("change", (e) => {
           activeEv.bpm = Math.max(20, Number((e.target as HTMLInputElement).value) || 120);
           scheduleAutoSave();
@@ -1474,6 +1504,8 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
         items.push({ timeMs: ev.timeMs, label: "PARTICLES", cls: "particles", evId: ev.id });
       } else if (ev.type === "camera_zoom") {
         items.push({ timeMs: ev.timeMs, label: ev.isEnd ? "END ZOOM" : "ZOOM BOP", cls: "zoom", evId: ev.id });
+      } else if (ev.type === "speed_change") {
+        items.push({ timeMs: ev.timeMs, label: `SPD ${ev.speed.toFixed(1)}X`, cls: "zoom", evId: ev.id });
       } else if (ev.type === "bpm_change") {
         items.push({ timeMs: ev.timeMs, label: `BPM ${ev.bpm}`, cls: "bpm", evId: ev.id });
       } else if (ev.type === "screen_flash") {

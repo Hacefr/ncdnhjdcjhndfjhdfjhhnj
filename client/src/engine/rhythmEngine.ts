@@ -144,6 +144,7 @@ export class RhythmEngine {
   private startTimeMs: number;
   private endTimeMs: number;
   private currentBpm: number;
+  private currentScrollSpeed: number = 1.8;
 
   private lanePressed: [boolean, boolean, boolean, boolean] = [false, false, false, false];
   private keyToLane = new Map<string, Lane>();
@@ -208,6 +209,7 @@ export class RhythmEngine {
     this.startTimeMs = opts.startFromMs ?? song.manifest.trimStartMs ?? 0;
     this.endTimeMs = song.manifest.trimEndMs ?? song.manifest.durationMs;
     this.currentBpm = song.chart.bpm || 120;
+    this.currentScrollSpeed = song.chart.scrollSpeed || 1.8;
 
     const safe = settings.safeStreamerMode;
     const songConsent = Boolean(opts.allowSongCustomVisuals) && !safe;
@@ -276,8 +278,10 @@ export class RhythmEngine {
     for (let i = 0; i < this.events.length; i++) {
       const ev = this.events[i];
       if (ev.timeMs <= this.startTimeMs) {
-        if (ev.type === 'bpm_change') {
+        if (ev.type === "bpm_change") {
           this.currentBpm = ev.bpm;
+        } else if (ev.type === "speed_change") {
+          this.currentScrollSpeed = ev.speed;
         }
         this.nextEventIndex = i + 1;
       } else {
@@ -575,8 +579,10 @@ export class RhythmEngine {
       const ev = this.events[this.nextEventIndex];
       if (ev.timeMs > nowMs) break;
 
-      if (ev.type === 'bpm_change') {
+      if (ev.type === "bpm_change") {
         this.currentBpm = ev.bpm;
+      } else if (ev.type === "speed_change") {
+        this.currentScrollSpeed = ev.speed;
       } else if (ev.type === 'screen_flash' && !this.settings.disableScreenFlashes) {
         this.activeFlashes.push({
           color: ev.color || '#ffffff',
@@ -716,7 +722,7 @@ export class RhythmEngine {
       ctx.fillRect((w - totalLaneWidth) / 2 - 12, 0, totalLaneWidth + 24, h);
     }
 
-    const pxPerMs = (0.45 * this.settings.scrollSpeed) / this.modifiers.rate;
+    const pxPerMs = (0.45 * this.currentScrollSpeed) / this.modifiers.rate;
     const dir = downscroll ? -1 : 1;
 
     // Rivals Mini-Lane
