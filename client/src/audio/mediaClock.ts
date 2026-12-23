@@ -11,6 +11,7 @@ export class MediaClock {
   private audioBuffer: AudioBuffer | null = null;
   private sourceNode: AudioBufferSourceNode | null = null;
   private videoEl: HTMLVideoElement | null = null;
+  private internalVideoEl: HTMLVideoElement | null = null;
   private videoUrl: string | null = null;
   private videoOffsetMs = 0;
   private playbackRate = 1.0;
@@ -28,7 +29,7 @@ export class MediaClock {
     this.videoOffsetMs = opts.videoOffsetMs ?? 0;
     this.playbackRate = opts.playbackRate ?? 1.0;
 
-    if (!this.ctx) {
+    if (!this.ctx || this.ctx.state === 'closed') {
       this.ctx = new AudioContext();
     }
 
@@ -37,6 +38,7 @@ export class MediaClock {
       this.videoEl.src = this.videoUrl;
       this.videoEl.preload = 'auto';
       this.videoEl.playsInline = true;
+      this.videoEl.muted = true; // ALWAYS muted - Web Audio handles the sound!
       await new Promise<void>((resolve) => {
         if (!this.videoEl) return resolve();
         const done = () => {
@@ -60,10 +62,8 @@ export class MediaClock {
         this.audioBuffer = await this.ctx.decodeAudioData(arr.slice(0));
         this.durationMs = Math.max(this.durationMs, this.audioBuffer.duration * 1000);
         this.useVideoAsMaster = false;
-        if (this.videoEl) {
-          this.videoEl.muted = true;
-        }
       } catch {
+        // Fallback: only if browser absolutely cannot decode audio from MP4 bytes, let a single muted video drive it
         this.audioBuffer = null;
         if (this.videoEl && opts.videoBlob) {
           this.useVideoAsMaster = true;
@@ -112,19 +112,20 @@ export class MediaClock {
     if (this.useVideoAsMaster && this.videoEl) {
       return this.videoEl.currentTime * 1000 - this.videoOffsetMs;
     }
-    if (!this.ctx) return this.pausedSongTimeMs;
+    if (!this.ctx || this.ctx.state === 'closed') return this.pausedSongTimeMs;
     const elapsedSec = (this.ctx.currentTime - this.startCtxTime) * this.playbackRate;
     return this.startSongTimeMs + elapsedSec * 1000;
   }
 
   async play(fromMs?: number): Promise<void> {
-    if (!this.ctx) {
+    if (!this.ctx || this.ctx.state === 'closed') {
       this.ctx = new AudioContext();
     }
     if (this.ctx.state === 'suspended') {
       await this.ctx.resume();
     }
 
+    // Stop any previously playing node to prevent double audio!
     this.stopAudioNode();
 
     const targetMs = fromMs !== undefined ? fromMs : this.pausedSongTimeMs;
@@ -160,7 +161,7 @@ export class MediaClock {
     }
 
     if (this.videoEl) {
-      this.videoEl.muted = true;
+      this.videoEl.muted = true; // Keeps video silent so only Web Audio plays
       this.videoEl.playbackRate = this.playbackRate;
       this.syncVideo(targetMs, true);
       if (targetMs + this.videoOffsetMs >= 0) {
@@ -219,7 +220,7 @@ export class MediaClock {
   }
 
   playHitsound(): void {
-    if (!this.ctx) {
+    if (!this.ctx || this.ctx.state === 'closed') {
       this.ctx = new AudioContext();
     }
     if (this.ctx.state === 'suspended') {
@@ -244,25 +245,37 @@ export class MediaClock {
       try {
         this.sourceNode.stop();
         this.sourceNode.disconnect();
-      } catch {
-        // already stopped
-      }
+      } catch {}
       this.sourceNode = null;
     }
   }
 
   dispose(): void {
-    this.pause();
+    this.isPlaying = false;
+    this.stopAudioNode();
     this.audioBuffer = null;
     this.durationMs = 0;
     this.pausedSongTimeMs = 0;
+
     if (this.videoUrl) {
       URL.revokeObjectURL(this.videoUrl);
       this.videoUrl = null;
     }
+
     if (this.videoEl) {
-      this.videoEl.removeAttribute('src');
-      this.videoEl.load();
+      try {
+        this.videoEl.pause();
+        this.videoEl.muted = true;
+        this.videoEl.removeAttribute('src');
+        this.videoEl.load();
+      } catch {}
+    }
+
+    if (this.ctx && this.ctx.state !== 'closed') {
+      try {
+        void this.ctx.close();
+      } catch {}
+      this.ctx = null;
     }
   }
 }

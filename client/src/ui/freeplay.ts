@@ -60,6 +60,19 @@ export function renderFreeplayScreen(
     return [...base, ...Array.from(custom)];
   }
 
+  
+  function stopAllPreviewAudio() {
+    if (previewTimer !== null) {
+      window.clearTimeout(previewTimer);
+      previewTimer = null;
+    }
+    currentPreviewSongId = null;
+    try {
+      previewClock.pause();
+      previewClock.dispose();
+    } catch {}
+  }
+
   function triggerSongPreviewAudio(song: StoredSong | null) {
     if (previewTimer !== null) {
       window.clearTimeout(previewTimer);
@@ -275,19 +288,19 @@ export function renderFreeplayScreen(
       </div>
     `;
 
-    container.querySelector('#btn-back')?.addEventListener('click', () => {
-      previewClock.dispose();
-      cb.onNavigate('welcome');
+    container.querySelector("#btn-back")?.addEventListener("click", () => {
+      stopAllPreviewAudio();
+      cb.onNavigate("welcome");
     });
-    container.querySelector('#btn-empty-editor')?.addEventListener('click', () => {
-      previewClock.dispose();
-      cb.onNavigate('editor');
+    container.querySelector("#btn-empty-editor")?.addEventListener("click", () => {
+      stopAllPreviewAudio();
+      cb.onNavigate("editor");
     });
     container.querySelector('#btn-empty-import')?.addEventListener('click', () => cb.onImport());
     container.querySelector('#btn-fp-import')?.addEventListener('click', () => cb.onImport());
-    container.querySelector('#btn-empty-multiplayer')?.addEventListener('click', () => {
-      previewClock.dispose();
-      cb.onNavigate('multiplayer');
+    container.querySelector("#btn-empty-multiplayer")?.addEventListener("click", () => {
+      stopAllPreviewAudio();
+      cb.onNavigate("multiplayer");
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((btn) => {
@@ -328,13 +341,13 @@ export function renderFreeplayScreen(
         render();
       });
 
-      container.querySelector('#btn-play-song')?.addEventListener('click', () => {
-        previewClock.dispose();
-        cb.onNavigate('play', selected.id);
+      container.querySelector("#btn-play-song")?.addEventListener("click", () => {
+        stopAllPreviewAudio();
+        cb.onNavigate("play", selected.id);
       });
-      container.querySelector('#btn-edit-song')?.addEventListener('click', () => {
-        previewClock.dispose();
-        cb.onNavigate('editor', selected.id);
+      container.querySelector("#btn-edit-song")?.addEventListener("click", () => {
+        stopAllPreviewAudio();
+        cb.onNavigate("editor", selected.id);
       });
       container.querySelector('#btn-delete-song')?.addEventListener('click', async () => {
         previewClock.pause();
@@ -351,14 +364,14 @@ export function renderFreeplayScreen(
 
   const onKeyDown = (e: KeyboardEvent) => {
     const filtered = getFilteredSongs();
-    if (e.key === 'Escape') {
+    if (e.key === "Escape") {
       e.preventDefault();
-      previewClock.dispose();
-      cb.onNavigate('welcome');
-    } else if (e.key === 'Tab') {
+      stopAllPreviewAudio();
+      cb.onNavigate("welcome");
+    } else if (e.key === "Tab") {
       e.preventDefault();
-      previewClock.dispose();
-      cb.onNavigate('settings');
+      stopAllPreviewAudio();
+      cb.onNavigate("settings");
     } else if (e.key === 'ArrowDown' && filtered.length > 0) {
       e.preventDefault();
       selectedIndex = (selectedIndex + 1) % filtered.length;
@@ -367,14 +380,14 @@ export function renderFreeplayScreen(
       e.preventDefault();
       selectedIndex = (selectedIndex - 1 + filtered.length) % filtered.length;
       render();
-    } else if (e.key === 'Enter' && filtered[selectedIndex]) {
+    } else if (e.key === "Enter" && filtered[selectedIndex]) {
       e.preventDefault();
-      previewClock.dispose();
-      cb.onNavigate('play', filtered[selectedIndex].id);
-    } else if ((e.key === 'e' || e.key === 'E') && filtered[selectedIndex]) {
+      stopAllPreviewAudio();
+      cb.onNavigate("play", filtered[selectedIndex].id);
+    } else if ((e.key === "e" || e.key === "E") && filtered[selectedIndex]) {
       e.preventDefault();
-      previewClock.dispose();
-      cb.onNavigate('editor', filtered[selectedIndex].id);
+      stopAllPreviewAudio();
+      cb.onNavigate("editor", filtered[selectedIndex].id);
     }
   };
 
@@ -382,9 +395,8 @@ export function renderFreeplayScreen(
   void loadData();
 
   return () => {
-    if (previewTimer !== null) clearTimeout(previewTimer);
-    previewClock.dispose();
-    window.removeEventListener('keydown', onKeyDown);
+    stopAllPreviewAudio();
+    window.removeEventListener("keydown", onKeyDown);
     revokeUrls();
   };
 }
