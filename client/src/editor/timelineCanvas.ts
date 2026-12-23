@@ -481,7 +481,8 @@ export class TimelineCanvas {
       ctx.textBaseline = 'middle';
 
       let label = 'EVT';
-      if (ev.type === 'bpm_change') label = `BPM ${ev.bpm}`;
+      if (ev.type === 'speed_change') label = `SPD ${ev.speed.toFixed(1)}X`;
+      else if (ev.type === 'bpm_change') label = `BPM ${ev.bpm}`;
       else if (ev.type === 'screen_flash') label = 'FLASH';
       else if (ev.type === 'particle_effect') label = 'PART';
       else if (ev.type === 'camera_zoom') label = ev.isEnd ? 'END' : 'ZOOM';

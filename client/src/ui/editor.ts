@@ -992,6 +992,26 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
       });
     }
 
+    rightPanel.querySelector("#btn-add-speed")?.addEventListener("click", () => {
+      pushHistoryState();
+      const t = Math.max(0, Math.round(clock.getTimeMs()));
+      const curSpeed = song.chart.scrollSpeed || 1.8;
+      const ev: ChartEvent = {
+        id: generateId(),
+        timeMs: t,
+        type: "speed_change",
+        speed: curSpeed
+      };
+      song.chart.events.push(ev);
+      sortChart();
+      scheduleAutoSave();
+      selectedEventId = ev.id;
+      selectedNoteIds.clear();
+      renderRightPanel();
+      renderMarkerPins();
+      setStatus(`ADDED SPEED CHANGE (${curSpeed.toFixed(1)}X) AT ${formatDuration(t)}.`);
+    });
+
     rightPanel.querySelector("#btn-add-bpm")?.addEventListener("click", () => {
       const t = Math.max(0, Math.round(clock.getTimeMs()));
       const ev: ChartEvent = { id: generateId(), timeMs: t, type: "bpm_change", bpm: song.chart.bpm };
@@ -1090,9 +1110,16 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
         renderMarkerPins();
       });
 
-      if (activeEv.type === "speed_change") {
+            if (activeEv.type === "speed_change") {
+        const speedEv = activeEv;
         rightPanel.querySelector<HTMLInputElement>("#ev-speed-val")?.addEventListener("input", (e) => {
-          activeEv.speed = Number((e.target as HTMLInputElement).value);
+          speedEv.speed = Math.max(0.6, Math.min(4.0, Number((e.target as HTMLInputElement).value)));
+          scheduleAutoSave();
+          renderRightPanel();
+          renderMarkerPins();
+        });
+        rightPanel.querySelector<HTMLInputElement>("#ev-speed-num")?.addEventListener("change", (e) => {
+          speedEv.speed = Math.max(0.6, Math.min(4.0, Number((e.target as HTMLInputElement).value) || 1.8));
           scheduleAutoSave();
           renderRightPanel();
           renderMarkerPins();
