@@ -90,6 +90,9 @@ export function renderEditorScreen(
   let rafId: number | null = null;
   let destroyed = false;
   let copiedNotesClipboard: ChartNote[] = [];
+  let copiedEventClipboard: ChartEvent | null = null;
+  const undoStack: string[] = [];
+  const redoStack: string[] = [];
 
   const selectedNoteIds = new Set<string>();
   let selectedEventId: string | null = null;
@@ -197,6 +200,55 @@ export function renderEditorScreen(
   function setStatus(msg: string) {
     statusText = msg;
     statusEl.textContent = msg;
+  }
+
+  
+  function pushHistoryState() {
+    const snap = JSON.stringify({ notes: song.chart.notes, events: song.chart.events });
+    if (undoStack.length > 0 && undoStack[undoStack.length - 1] === snap) return;
+    undoStack.push(snap);
+    if (undoStack.length > 50) undoStack.shift();
+    redoStack.length = 0;
+  }
+
+  function applyUndo() {
+    if (undoStack.length === 0) {
+      setStatus("NOTHING TO UNDO.");
+      return;
+    }
+    const current = JSON.stringify({ notes: song.chart.notes, events: song.chart.events });
+    redoStack.push(current);
+    const prev = undoStack.pop()!;
+    const parsed = JSON.parse(prev);
+    song.chart.notes = parsed.notes;
+    song.chart.events = parsed.events;
+    selectedNoteIds.clear();
+    selectedEventId = null;
+    sortChart();
+    scheduleAutoSave();
+    renderRightPanel();
+    renderMarkerPins();
+    setStatus("UNDO (CTRL+Z)");
+  }
+
+  function applyRedo() {
+    if (redoStack.length === 0) {
+      setStatus("NOTHING TO REDO.");
+      return;
+    }
+    const current = JSON.stringify({ notes: song.chart.notes, events: song.chart.events });
+    undoStack.push(current);
+    const next = redoStack.pop()!;
+    const parsed = JSON.parse(next);
+    song.chart.notes = parsed.notes;
+    song.chart.events = parsed.events;
+    selectedNoteIds.clear();
+    selectedEventId = null;
+    sortChart();
+    scheduleAutoSave();
+    renderRightPanel();
+    renderMarkerPins();
+    setStatus("REDO (CTRL+Y)");
   }
 
   function sortChart() {
@@ -327,6 +379,7 @@ export function renderEditorScreen(
   }
 
   function nudgeSelectedNotes(direction: -1 | 1) {
+    pushHistoryState();
     scheduleAutoSave();
     if (selectedNoteIds.size === 0 || !timeline) return;
     const ed = getEditorState();
@@ -359,6 +412,7 @@ export function renderEditorScreen(
   }
 
   function deleteSelectedNotes() {
+    pushHistoryState();
     scheduleAutoSave();
     if (selectedNoteIds.size === 0) return;
     song.chart.notes = song.chart.notes.filter((n) => !selectedNoteIds.has(n.id));
@@ -1107,6 +1161,7 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
       prevPlaybackMs = timeMs;
     },
     onAddNote: (lane, timeMs) => {
+      pushHistoryState();
       scheduleAutoSave();
       const note: ChartNote = { id: generateId(), timeMs, lane, holdMs: 0 };
       song.chart.notes.push(note);
@@ -1124,6 +1179,7 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
       renderRightPanel();
     },
     onDeleteNote: (noteId) => {
+      pushHistoryState();
       scheduleAutoSave();
       song.chart.notes = song.chart.notes.filter((n) => n.id !== noteId);
       selectedNoteIds.delete(noteId);
@@ -1266,20 +1322,68 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
       return;
     }
 
+    // Undo (Ctrl+Z) and Redo (Ctrl+Shift+Z or Ctrl+Y)
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") {
+      e.preventDefault();
+      if (e.shiftKey) applyRedo();
+      else applyUndo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyY") {
+      e.preventDefault();
+      applyRedo();
+      return;
+    }
+
+    // Universal Copy (Ctrl+C): works for notes AND events (with all properties preserved!)
     if ((e.ctrlKey || e.metaKey) && e.code === "KeyC") {
+      if (selectedEventId) {
+        const ev = song.chart.events.find((x) => x.id === selectedEventId);
+        if (ev) {
+          e.preventDefault();
+          copiedEventClipboard = JSON.parse(JSON.stringify(ev));
+          copiedNotesClipboard = [];
+          const label = ev.type === "screen_flash" ? `FLASH (${ev.color}, ${ev.durationMs}MS)` : ev.type.toUpperCase();
+          setStatus(`COPIED EVENT: ${label}. MOVE PLAYHEAD AND PRESS CTRL+V.`);
+          return;
+        }
+      }
       const sel = song.chart.notes.filter((n) => selectedNoteIds.has(n.id));
       if (sel.length > 0) {
         e.preventDefault();
         const baseTime = sel.reduce((min, n) => Math.min(min, n.timeMs), sel[0].timeMs);
         copiedNotesClipboard = sel.map((n) => ({ ...n, timeMs: n.timeMs - baseTime }));
+        copiedEventClipboard = null;
         setStatus(`COPIED ${sel.length} NOTE(S).`);
         renderRightPanel();
       }
       return;
-    } else if ((e.ctrlKey || e.metaKey) && e.code === "KeyV") {
+    }
+
+    // Universal Paste (Ctrl+V): pastes copied notes OR copied event with exact color & properties!
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyV") {
+      const pasteAt = Math.max(0, Math.round(clock.getTimeMs()));
+      if (copiedEventClipboard) {
+        e.preventDefault();
+        pushHistoryState();
+        const newEv: ChartEvent = {
+          ...JSON.parse(JSON.stringify(copiedEventClipboard)),
+          id: generateId(),
+          timeMs: pasteAt
+        };
+        song.chart.events.push(newEv);
+        selectedEventId = newEv.id;
+        selectedNoteIds.clear();
+        sortChart();
+        scheduleAutoSave();
+        renderRightPanel();
+        renderMarkerPins();
+        setStatus(`PASTED ${newEv.type.toUpperCase()} EVENT AT ${formatDuration(pasteAt)}.`);
+        return;
+      }
       if (copiedNotesClipboard.length > 0) {
         e.preventDefault();
-        const pasteAt = Math.max(0, Math.round(clock.getTimeMs()));
+        pushHistoryState();
         selectedNoteIds.clear();
         for (const item of copiedNotesClipboard) {
           const n: ChartNote = {
@@ -1295,6 +1399,7 @@ leftPanel.querySelector<HTMLInputElement>('#in-video-offset')?.addEventListener(
         scheduleAutoSave();
         renderRightPanel();
         setStatus(`PASTED ${copiedNotesClipboard.length} NOTE(S).`);
+        return;
       }
       return;
     }
